@@ -39,6 +39,19 @@
     ]
   },
   {
+    "slug": "metro-bundle-environments",
+    "title": "Bundle environments in Metro",
+    "description": "How Metro's config should vary resolution by bundle environment for React Server Components, how that composes with platform and existing resolver options, and what to call it, reconciled from three independent analyses.",
+    "date": "2026-11-22",
+    "revisions": [
+      {
+        "n": 1,
+        "date": "2026-11-22",
+        "note": "First published."
+      }
+    ]
+  },
+  {
     "slug": "metro-esm-live-bindings",
     "title": "Live ES module bindings in Metro, paid for by CallRequire",
     "description": "What a live-bindings design for Metro's ES module transform costs and saves in Hermes bytecode size, startup time and memory, with CallRequire, a runtime-defined __esModule marker and lazy re-exports.",

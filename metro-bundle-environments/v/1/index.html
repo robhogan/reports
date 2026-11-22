@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bundle environments in Metro</title>
+<meta name="description" content="How Metro&#x27;s config should vary resolution by bundle environment for React Server Components, how that composes with platform and existing resolver options, and what to call it, reconciled from three independent analyses.">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../../assets/report-b1b7feff6a.css">
+<style>
+td.sans, th.sans { font-family: var(--font-body); }
+.fit td.l, .fit th.l { min-width: 7rem; }
+.fit td:first-child { min-width: 9rem; }
+</style>
+</head>
+<body>
+<div class="snapshot-banner"><div>Revision 1 of this report, published 2026-11-22. <a href="../../">Read the latest version</a> · <a href="../../#revisions">All revisions</a></div></div>
+<main class="page">
+  <header>
+    <div class="eyebrow">metro · investigation</div>
+    <h1>Bundle environments in Metro</h1>
+    <p class="lede">How Metro's config should vary resolution by bundle environment for React Server Components, how that composes with platform and with today's resolver options, and what to call it: three independent analyses, reconciled and checked against Metro, Expo and React Native source.</p>
+    <div class="meta">
+      <span>Metro step 1 <a href="https://github.com/react/metro/commit/38953b56ccb28b9e81c97b91569c658f565d5fe4"><span class="mono">38953b5</span></a> on main <span class="mono">136bb79</span></span><span>Expo <span class="mono">fc9e0cc</span></span><span>React Native <span class="mono">d6ea9fc</span></span><span>Vite <span class="mono">3567471</span></span><span>Investigated 2026-11-22</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>Summary</h2>
+    <div class="verdict">
+      <div><span class="k">Verdict</span><span class="v">Replace the draft</span><span class="d">Land a resolver-scoped map of environments as step 2, not the additive <code>unstable_conditionsByEnvironment</code>. All three analyses prefer it.</span></div>
+      <div><span class="k">Existing options</span><span class="v">Conditions add</span><span class="d">An environment's entry adds conditions to the top level, and the client gets its own entry. Ordered lists such as main fields replace. Two of three analyses.</span></div>
+      <div><span class="k">Name</span><span class="v">Keep environment</span><span class="d">React, Vite, Parcel and Expo use the word for this concept. <code>target</code> means language level or build output in most neighbouring tools. All three.</span></div>
+      <div><span class="k">Breaking</span><span class="v">One default flip</span><span class="d">Apart from eventually dropping <code>unstable_</code>, only moving Metro's default <code>browser</code> condition onto the client entry breaks anyone. It is flagged first and flipped in a breaking release.</span></div>
+    </div>
+    <div class="prose stack">
+      <p>Metro's support for React Server Components starts with two steps. Step 1 adds an <code>environment</code> bundle option, unset for the client, that reaches transformers, resolvers, cache keys and the graph ID. Step 2 is the first config that acts on it. This report is about the shape of step 2 and what surrounds it.</p>
+      <p>Platform and environment are different axes, and Metro should keep both. Platform is what a bundle renders for: it picks <code>.ios.js</code> files, inlines <code>Platform.OS</code> and selects asset variants. Environment is what runs the code, and on which side of the server/client boundary: it picks runtime conditions such as <code>node</code>, React's <code>react-server</code> build, polyfills and the prelude. They looked like one axis only because every bundle so far has been a client, whose runtime follows from its platform. That is why Metro files the <code>browser</code> condition under <code>web</code>.</p>
+      <p>Export conditions come from both axes. Platform conditions, which carry per-platform UI such as idiomatic iOS and Android navigation, have to reach server bundles, because a server graph's resolution decides which client module the device loads. Client-runtime conditions (<code>browser</code>, <code>react-native</code>) have to stay out of them. The drafted <code>resolver.unstable_conditionsByEnvironment</code> is the step closest to Metro today and breaks nothing, but it can only add, so a web SSR bundle still resolves <code>ws</code> to its browser stub, which throws. The recommended step 2 is a <code>resolver.unstable_environments</code> map whose entries add conditions, with a <code>client</code> entry for client-only facts, and replace ordered lists such as main fields. Metro computes it in <code>ModuleResolver</code>, so <code>metro-resolver</code> and <code>ResolutionContext</code> don't change.</p>
+      <p>The three analyses agreed on the two axes, on a resolver-scoped map rather than a top-level section, on the need for a new merge rule, on the name and on the hook arguments. They split two to one on whether entries add or override, whether <code>client</code> can be named, key prefixes and the <code>conditions</code> rename. The agreement section gives each resolution.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Tradeoffs of the recommended design</h2>
+    <div class="tradeoffs">
+      <div class="tradeoff"><span class="sev med">Breaks some configs</span><div><span class="t">Moving Metro's default <code>browser</code> condition onto the client entry changes configs that had dropped it</span><span class="b">A config whose top-level <code>unstable_conditionsByPlatform</code> has no <code>web: ['browser']</code> gets <code>browser</code> back for web client bundles. That includes configs that dropped it by accident: merging <code>{macos: [...]}</code> replaces Metro's whole default map today. It lands behind a flag and flips in a breaking release. The opt-out is <code>client: {unstable_conditionsByPlatform: {}}</code>, because an empty <code>client: {}</code> keeps the default's fields under a merge by environment and then by field.</span></div></div>
+      <div class="tradeoff"><span class="sev med">Two rules</span><div><span class="t">Conditions add, and ordered lists replace</span><span class="b">The docs have to say which rule each key follows. Analysis A's single rule (a value replaces, a function computes) is simpler to state, but its value form silently drops conditions that a user adds at the top level, as the resolver results below show.</span></div></div>
+      <div class="tradeoff"><span class="sev low">Stays in resolvers</span><div><span class="t">Per-platform main fields inside an environment can't be expressed</span><span class="b">Expo's <code>react-server</code> and SSR main fields differ between web and native. Those, its <code>.mjs</code> ordering and its <code>preferNativePlatform</code> override stay in its <code>resolveRequest</code>. Accepting a function value later is a non-breaking widening.</span></div></div>
+      <div class="tradeoff"><span class="sev low">Edge case</span><div><span class="t">Custom resolvers that rebuild conditions from config bypass environment entries</span><span class="b">Expo's tvOS and macOS fallback rebuilds the condition list from static config and overwrites the context's (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L59-L102"><code>withMetroMultiPlatform.ts</code></a>). It has to read the effective values from the context instead. Read from the code, it already overrides Expo's own server conditions in any server bundle built for those platforms, because it runs after Expo's server override. That is inferred, not reproduced.</span></div></div>
+      <div class="tradeoff"><span class="sev low">Verbose</span><div><span class="t">Keys carry two prefixes until stabilisation</span><span class="b"><code>resolver.unstable_environments.client.unstable_conditionsByPlatform</code> is long. It keeps one naming rule, and one rename when the family stabilises.</span></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Platform and environment are different axes</h2>
+    <p class="prose">They answer different questions and enter Metro at different layers: platform from the crawl upwards, environment from the graph downwards. Folding one into the other, as in <code>platform=ios-server</code>, breaks <code>.ios.js</code> lookup, Haste and <code>Platform.OS</code> inlining.</p>
+    <div class="scroll"><table>
+      <thead><tr><th class="sans"></th><th class="l">Platform</th><th class="l">Environment</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">Question it answers</td><td class="l">What does this output render for?</td><td class="l">What runs this code, and on which side of the server/client boundary?</td></tr>
+        <tr><td class="sans">Values</td><td class="l"><code>ios</code>, <code>android</code>, <code>web</code>, out-of-tree platforms</td><td class="l">Unset (the client), <code>react-server</code>, an SSR environment (Expo calls it <code>node</code>)</td></tr>
+        <tr><td class="sans">Declared</td><td class="l"><code>resolver.platforms</code>, server-wide, feeding Haste (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/node-haste/DependencyGraph/createFileMap.js#L97-L101"><code>createFileMap.js</code></a>)</td><td class="l">Free-form, per request</td></tr>
+        <tr><td class="sans">Selects</td><td class="l"><code>.ios.js</code> and <code>.native.js</code> files (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-resolver/src/resolve.js#L1039-L1059"><code>resolve.js</code></a>), <code>Platform.OS</code> inlining, asset variants, platform identity conditions</td><td class="l">Runtime conditions (<code>node</code>, <code>workerd</code>), role conditions (<code>react-server</code>), polyfills, the prelude, proxy transforms</td></tr>
+        <tr><td class="sans">Reaches, after step 1</td><td class="l">Transform options, graph ID, its own resolution cache level, <code>getPolyfills({platform})</code>, <code>getTransformOptions</code></td><td class="l">Transform key, graph ID, resolution cache key, <code>caller.environment</code>, <code>context.environment</code>. No config hook receives it yet.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose stack">
+      <p>As identifiers they are orthogonal, and the cross product is in use. Expo renders <code>react-server</code> per client platform: it loads the renderer with <code>{environment: 'react-server', platform}</code> and caches it by platform (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/createServerComponentsMiddleware.ts#L463-L470"><code>createServerComponentsMiddleware.ts</code></a>). A <code>react-server</code> bundle for iOS runs in Node but still needs <code>.ios.js</code> files and <code>Platform.OS === 'ios'</code>. As semantics they are not orthogonal. The client's runtime is a function of platform: Hermes with React Native's globals on iOS and Android, a browser on web. A server's runtime is a function of the environment.</p>
+      <p>The working definition, "platform is where the app is consumed, environment is where the code runs", needs two corrections, and all three analyses make both. Platform is what the output renders for, not where it is consumed: Expo bundles DOM components with <code>platform: 'web'</code> (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/middleware/DomComponentsMiddleware.ts#L63"><code>DomComponentsMiddleware.ts</code></a>), although they run inside an iOS or Android app. Environment is a role as well as a place: Expo's SSR and <code>react-server</code> bundles run in the same Node process and differ in which React build they load. React's docs say Server Components render "in an environment separate from your client app or SSR server" (<a href="https://react.dev/reference/rsc/server-components">react.dev</a>). React's server module RFC says the <code>react-server</code> condition "applies only React Server Component environments", and that client environments "are the default" (<a href="https://github.com/reactjs/rfcs/blob/c15bc9df5afa8fd1dca6e5fd1c2ed073f7a9bd79/text/0227-server-module-conventions.md#L77-L79">RFC 227</a>).</p>
+    </div>
+    <div style="display:grid;gap:10px">
+      <h3>Prior art has one axis, and it is Metro's environment</h3>
+      <div class="scroll"><table>
+        <thead><tr><th class="sans">Tool</th><th class="l">Option</th><th class="l">Values</th><th class="l">What it sets</th></tr></thead>
+        <tbody>
+          <tr><td class="sans">webpack</td><td class="l"><code>target</code></td><td class="l"><code>web</code>, <code>node</code>, <code>webworker</code>, Electron and others, and also <code>es5</code>, <code>es2020</code> and <code>browserslist</code></td><td class="l">The <code>browser</code>, <code>node</code> or <code>worker</code> condition, and main fields <code>browser, module, main</code> for web or <code>module, main</code> otherwise (<a href="https://webpack.js.org/configuration/resolve/">docs</a>)</td></tr>
+          <tr><td class="sans">esbuild</td><td class="l"><code>platform</code></td><td class="l"><code>browser</code>, <code>node</code>, <code>neutral</code></td><td class="l">The <code>browser</code> or <code>node</code> condition, and main fields (<a href="https://esbuild.github.io/api/#platform">docs</a>)</td></tr>
+          <tr><td class="sans">Bun</td><td class="l"><code>target</code></td><td class="l"><code>browser</code>, <code>bun</code>, <code>node</code></td><td class="l">"The intended execution environment for the bundle", preferring the <code>browser</code> or <code>node</code> condition (<a href="https://bun.com/docs/bundler">docs</a>)</td></tr>
+          <tr><td class="sans">Parcel</td><td class="l">A target's <code>context</code></td><td class="l"><code>node</code>, <code>browser</code>, <code>web-worker</code> and others, plus <code>react-server</code> and <code>react-client</code> in its RSC recipe</td><td class="l">The environment of the target's modules (<a href="https://parceljs.org/recipes/rsc/">RSC recipe</a>)</td></tr>
+          <tr><td class="sans">Vite</td><td class="l">Named environments, each with a <code>consumer</code></td><td class="l"><code>client</code>, <code>ssr</code>, and <code>rsc</code> in its RSC plugin (<a href="https://github.com/vitejs/vite-plugin-react/blob/447ab6208f5fd85968e8307735e1198ea17148c2/packages/plugin-rsc/README.md#L93-L128">README</a>). <code>consumer</code> is <code>client</code> or <code>server</code>.</td><td class="l">Server environments default to conditions and main fields without <code>browser</code> (<a href="https://github.com/vitejs/vite/blob/3567471998e3da315675086f44368e266c9c0e33/packages/vite/src/node/constants.ts#L44-L62"><code>constants.ts</code></a>)</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note prose">esbuild calls this axis <code>platform</code>, which is Metro's environment. None of these tools has a counterpart to Metro's platform, because the web has one UI host.</p>
+    </div>
+    <div class="prose stack">
+      <p>A React Native bundler designed today keeps both axes, with a bundle's identity being its entry, platform, environment and mode, and composes conditions as a union of independent facts. Platform extensions stay a platform-only mechanism: React's RFC dropped environment-specific file names ("No more file extension conventions", <a href="https://github.com/reactjs/rfcs/blob/c15bc9df5afa8fd1dca6e5fd1c2ed073f7a9bd79/text/0227-server-module-conventions.md#L17">RFC 227</a>). Two further points come from one analysis each. Analysis A adds Turbopack-style transitions, where a <code>"use client"</code> edge re-resolves its specifier in the client environment. Analysis C adds platform families such as <code>tvos</code>, then <code>ios</code>, then <code>native</code>. Metro hard-codes <code>preferNativePlatform: true</code> (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/node-haste/DependencyGraph/createModuleResolver.js#L68"><code>createModuleResolver.js</code></a>), so a plain Metro web bundle prefers <code>.native.js</code> over <code>.js</code>. That is a platform-axis gap, outside this report.</p>
+    </div>
+    <div style="display:grid;gap:10px">
+      <h3>Conditions belong to both axes</h3>
+      <div class="scroll"><table>
+        <thead><tr><th class="sans">Kind</th><th class="l">Examples</th><th class="l">Belongs to</th></tr></thead>
+        <tbody>
+          <tr><td class="sans">Platform identity</td><td class="l"><code>ios</code>, <code>android</code>, custom UI conditions</td><td class="l">The platform, in every environment</td></tr>
+          <tr><td class="sans">Client runtime</td><td class="l"><code>browser</code> on web, <code>react-native</code> on iOS and Android</td><td class="l">The client environment, per platform</td></tr>
+          <tr><td class="sans">Server runtime</td><td class="l"><code>node</code>, <code>workerd</code>, <code>edge-light</code></td><td class="l">Server environments</td></tr>
+          <tr><td class="sans">React role</td><td class="l"><code>react-server</code></td><td class="l">The <code>react-server</code> environment</td></tr>
+          <tr><td class="sans">Project</td><td class="l"><code>development</code>, a monorepo <code>source</code> condition</td><td class="l">Every bundle (the top level)</td></tr>
+          <tr><td class="sans">Module format</td><td class="l"><code>import</code>, <code>require</code>, <code>default</code></td><td class="l">Metro, per import edge</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note prose">WinterTC's draft runtime keys define <code>react-native</code> as "supported React Native JS runtimes on native platforms (excludes react-native-web)" and list <code>react-server</code> as "Used by React Server Components". They leave browsers out entirely (<a href="https://runtime-keys.proposal.wintertc.org/">runtime keys</a>). Node defines <code>browser</code> as "any web browser environment". Packages also use <code>react-native</code> to mean the native UI, so it is the one condition with two owners.</p>
+    </div>
+    <div class="prose stack">
+      <p>Platform conditions have to reach server bundles because the server's resolution picks the client's file. Expo's client proxy plugin keys each reference by the path of the file the server graph resolved (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/babel-preset-expo/src/plugins/client-module-proxy-plugin.ts#L52"><code>client-module-proxy-plugin.ts</code></a>), and builds the client chunk URL from the same path (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/createServerComponentsMiddleware.ts#L418-L420"><code>createServerComponentsMiddleware.ts</code></a>). If a <code>react-server</code> bundle for iOS drops a package's <code>ios</code> condition, the iOS client is sent the default build. For an exported subpath, a condition is the only per-platform switch a package has, because Metro looks up an <code>exports</code> target as an exact path, with no platform extensions (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-resolver/src/PackageExportsResolve.js#L118-L140"><code>PackageExportsResolve.js</code></a>).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Config shapes</h2>
+    <div class="prose stack">
+      <p>All three analyses reject a top-level <code>environments</code> section and recommend a map of environments under <code>resolver</code>, keyed by environment name, whose entries reuse resolver option names. In every recommended variant, Metro computes each environment's effective options in <code>ModuleResolver</code>, which already builds a fresh context for every resolution (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/node-haste/DependencyGraph/ModuleResolution.js#L123-L180"><code>ModuleResolution.js</code></a>), and passes them in the context fields that custom resolvers already read. <code>metro-resolver</code> doesn't change. <code>ModuleResolver</code>'s options type may have Meta-internal consumers, so its one new option is optional.</p>
+      <p>Every shape needs a merge rule. <code>mergeConfig</code> spreads <code>resolver</code> one level deep and merges only <code>schemeResolvers</code> by key (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-config/src/loadConfig.js#L124-L139"><code>loadConfig.js</code></a>). Running it confirms that a user config with <code>{worker: [...]}</code> replaces a framework's map of <code>react-server</code> and <code>node</code> entries, whether the map is <code>unstable_conditionsByEnvironment</code>, <code>resolver.environments</code> or a top-level <code>environments</code>. The hazard exists today: merging <code>unstable_conditionsByPlatform: {macos: [...]}</code> drops Metro's default <code>web: ['browser']</code>. The new map needs a merge by environment and then by field, like <code>watcher.healthCheck</code>.</p>
+    </div>
+    <div class="scroll"><table class="fit">
+      <thead><tr><th class="sans">Shape</th><th class="l">Keeps <code>browser</code> out of web SSR</th><th class="l">Keeps platform conditions in servers</th><th class="l">Per-environment main fields</th><th class="l">Can name the client</th><th class="l">New <code>ResolutionContext</code> field</th><th class="l">Analyses</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">(a) <code>unstable_conditionsByEnvironment</code>, additive (the draft)</td><td class="l neg">No</td><td class="l">Yes</td><td class="l neg">No</td><td class="l">No</td><td class="l">Yes</td><td class="l">Closest to today. None recommends it as step 2.</td></tr>
+        <tr><td class="sans">(b) The same map, replacing</td><td class="l">Yes</td><td class="l neg">No</td><td class="l neg">No</td><td class="l">No</td><td class="l">Yes</td><td class="l">Rejected by all</td></tr>
+        <tr><td class="sans">(c) One <code>…ByEnvironment</code> map per option</td><td class="l">As (a) or (b)</td><td class="l">As (a) or (b)</td><td class="l">Yes</td><td class="l">No</td><td class="l">Several</td><td class="l">Rejected by all</td></tr>
+        <tr><td class="sans">(d) Top-level <code>environments</code> with <code>resolver</code>, <code>transformer</code>, <code>serializer</code></td><td class="l">Depends on semantics</td><td class="l">Depends</td><td class="l">Yes</td><td class="l">Yes</td><td class="l">Depends</td><td class="l">Rejected by all</td></tr>
+        <tr><td class="sans">(e) <code>resolver.unstable_environments</code>: a value replaces, a function computes</td><td class="l">Yes</td><td class="l">Only in the function form</td><td class="l">Yes, per platform through a function</td><td class="l">No, it's an error</td><td class="l">No</td><td class="l">Recommended by A</td></tr>
+        <tr><td class="sans">(e′) <code>resolver.unstable_environments</code>: conditions add, lists replace, <code>client</code> entry</td><td class="l">Yes, once <code>browser</code> is on <code>client</code></td><td class="l pos">Yes</td><td class="l">Yes, one list per environment</td><td class="l pos">Yes</td><td class="l">No</td><td class="l">Recommended by B and C</td></tr>
+        <tr><td class="sans">(f) A hook such as <code>getEnvironmentOptions({platform, environment})</code></td><td class="l">Yes</td><td class="l">Yes</td><td class="l">Yes</td><td class="l">Yes</td><td class="l">No</td><td class="l">Rejected by all: it can only be wrapped, not merged, and <code>resolveRequest</code> with <code>context.environment</code> is already that escape hatch</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose stack">
+      <p>A top-level section is the right shape only for a bundler built around environments from the start. In Metro, most of the config is process-scoped:</p>
+      <ul class="tight">
+        <li><strong>The file map.</strong> It crawls one extension set, <code>sourceExts</code>, <code>assetExts</code> and <code>additionalExts</code> together (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/node-haste/DependencyGraph/createFileMap.js#L123-L129"><code>createFileMap.js</code></a>), so an environment can reorder or narrow <code>sourceExts</code> but never add to it.</li>
+        <li><strong>The transformer config.</strong> It is hashed into one base cache key (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/DeltaBundler/Transformer.js#L145-L175"><code>Transformer.js</code></a>). Per-environment transformer settings need a base hash and a worker config per environment, and gain nothing: the environment already reaches transformers as <code>options.environment</code> and <code>caller.environment</code>, and Expo varies its transforms that way.</li>
+        <li><strong>The serializer.</strong> Its per-bundle variation points, <code>getPolyfills</code> and <code>getModulesRunBeforeMainModule</code>, are already functions. They need the environment as an argument, not a second copy of the section. Module IDs must also agree across environments for client references, so a per-environment <code>createModuleIdFactory</code> is a hazard (Analysis B).</li>
+      </ul>
+      <p>The recommended shape, with a framework's config as the example:</p>
+    </div>
+<pre>resolver: {
+  // Facts true of every bundle for a platform, in every environment.
+  unstable_conditionsByPlatform: {ios: ['ios'], android: ['android']},
+  unstable_environments: {
+    // Bundles with no environment. Client-runtime facts live here.
+    client: {
+      unstable_conditionsByPlatform: {web: ['browser'], ios: ['react-native'], android: ['react-native']},
+    },
+    ssr: {unstable_conditionNames: ['node'], resolverMainFields: ['main', 'module']},
+    'react-server': {unstable_conditionNames: ['react-server', 'node'], resolverMainFields: ['module', 'main']},
+  },
+},</pre>
+    <p class="prose">A bundle for environment <em>e</em> (the client when unset) on platform <em>p</em> asserts <code>default</code>, <code>import</code> or <code>require</code>, the top-level <code>unstable_conditionNames</code> and <code>unstable_conditionsByPlatform[p]</code>, and <em>e</em>'s <code>unstable_conditionNames</code> and <code>unstable_conditionsByPlatform[p]</code>. Its main fields are <em>e</em>'s <code>resolverMainFields</code> if set, and the top level's otherwise. An environment with no entry gets the top level only. Config layers still replace field values, so a user can change one field of a framework's environment without restating the rest.</p>
+  </section>
+
+  <section>
+    <h2>How existing options interact with environment entries</h2>
+    <div class="prose stack">
+      <p>Conditions should add to the top level, ordered lists should replace it, and per-bundle functions should receive the environment as an argument, as they already receive the platform. Analyses B and C hold this position. Analysis A proposes one rule for every field: a value replaces, and a function <code>(inherited, {platform}) =&gt; value</code> computes. Both reach correct results in every case below. They differ in what a framework has to write, and in what happens to conditions a user adds.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th class="sans"></th><th class="l">Analysis A</th><th class="l">Analysis B</th><th class="l">Analysis C</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">Conditions in an entry</td><td class="l">Replace, or computed by a function</td><td class="l">Add</td><td class="l">Add</td></tr>
+        <tr><td class="sans">Main fields in an entry</td><td class="l">Replace, or a per-platform function</td><td class="l">Replace</td><td class="l">Replace</td></tr>
+        <tr><td class="sans"><code>sourceExts</code> in an entry</td><td class="l">Yes, within the crawled set</td><td class="l">Later, within the crawled set</td><td class="l">No, leave it to <code>resolveRequest</code></td></tr>
+        <tr><td class="sans">A <code>client</code> entry</td><td class="l">A config error</td><td class="l">Applies to unset</td><td class="l">Applies to unset</td></tr>
+        <tr><td class="sans">How <code>browser</code> leaves server bundles</td><td class="l">Each server entry removes it</td><td class="l">It moves to the <code>client</code> entry</td><td class="l">It moves to the <code>client</code> entry</td></tr>
+      </tbody>
+    </table></div>
+    <div style="display:grid;gap:10px">
+      <h3>Resolver results under each design</h3>
+      <div class="scroll"><table class="fit">
+        <thead><tr><th class="sans">Bundle</th><th class="l">Package</th><th class="l">Draft (additive)</th><th class="l">Replace, or override value</th><th class="l">Override function</th><th class="l">Add, with <code>client</code> entry</th></tr></thead>
+        <tbody>
+          <tr><td class="sans">Client, iOS</td><td class="l"><code>multi</code></td><td class="l">native.js</td><td class="l">native.js</td><td class="l">native.js</td><td class="l">native.js</td></tr>
+          <tr><td class="sans">Client, iOS</td><td class="l"><code>nav-lib</code></td><td class="l">ios.js</td><td class="l">ios.js</td><td class="l">ios.js</td><td class="l">ios.js</td></tr>
+          <tr><td class="sans">SSR, web</td><td class="l"><code>ws</code></td><td class="l neg">browser.js</td><td class="l">index.js</td><td class="l">index.js</td><td class="l">index.js</td></tr>
+          <tr><td class="sans"><code>react-server</code>, web</td><td class="l"><code>multi</code></td><td class="l neg">browser.js</td><td class="l">node.js</td><td class="l">node.js</td><td class="l">node.js</td></tr>
+          <tr><td class="sans"><code>react-server</code>, iOS</td><td class="l"><code>nav-lib</code></td><td class="l">ios.js</td><td class="l neg">default.js</td><td class="l">ios.js</td><td class="l">ios.js</td></tr>
+          <tr><td class="sans"><code>react-server</code>, iOS</td><td class="l"><code>multi</code></td><td class="l">native.js</td><td class="l">node.js</td><td class="l">node.js</td><td class="l">node.js</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note prose">Each cell is <code>metro-resolver</code>'s result for the package's root export. The framework config asserts <code>react-native</code> on iOS and Android and <code>browser</code> on web, and a user adds <code>ios</code> and <code>android</code>. Server environments assert <code>node</code>, plus <code>react-server</code> where named. <code>ws</code> uses ws 8.23.0's <code>exports</code> in its published tarball's key order (<code>browser</code>, <code>import</code>, <code>require</code>), and its <code>browser.js</code> throws "ws does not work in the browser". <code>nav-lib</code> maps <code>ios</code>, <code>android</code> and <code>default</code>; <code>multi</code> maps <code>react-native</code>, <code>browser</code>, <code>node</code> and <code>default</code>. The last row isn't marked: whether a native server bundle should load React Native builds is the framework's call. On React Native's default config, which asserts <code>react-native</code> everywhere, the draft resolves <code>multi</code> to native.js even for a web <code>react-server</code> bundle.</p>
+    </div>
+    <div class="prose stack">
+      <p>Adding holds for conditions because they are a set. <code>matchSubpathFromExportsLike</code> builds a <code>Set</code> (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-resolver/src/utils/matchSubpathFromExportsLike.js#L42-L49">L42</a>), and <code>reduceConditionalExport</code> walks the package's keys (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-resolver/src/utils/reduceConditionalExport.js#L81-L94">L81</a>), so the order of conditions in config never matters. The only question is which facts are present, and placement answers it. If the top level holds only facts that are true of every bundle, nothing ever has to be removed. For the same reason there is no precedence to define between platform and environment conditions.</p>
+      <p>Overriding works, but composes badly. A framework that writes the obvious value, <code>unstable_conditionsByPlatform: {}</code>, to drop <code>browser</code> from <code>react-server</code> also drops every platform condition a user adds at the top level: that is the <code>nav-lib</code> row. Analysis A's field-for-field translation of Expo's server branch uses the value form. The function form avoids the problem, but then every framework has to classify each inherited condition as runtime or identity, and <code>react-native</code> has no single answer.</p>
+      <p>Vite met the same problem from the other side. Vite 6 stopped server environments inheriting <code>resolve.conditions</code>, so that defaults could be removed (<a href="https://github.com/vitejs/vite/pull/18395">vitejs/vite#18395</a>, "allow removing conditions"). Only the client now inherits the top-level conditions and main fields (<a href="https://github.com/vitejs/vite/blob/3567471998e3da315675086f44368e266c9c0e33/packages/vite/src/node/config.ts#L1104-L1114"><code>config.ts</code></a>, <a href="https://github.com/vitejs/vite/blob/3567471998e3da315675086f44368e266c9c0e33/packages/vite/src/node/config.ts#L1732">L1732</a>). The cost was that a user's top-level condition vanished from Vitest's SSR environment (<a href="https://github.com/vitest-dev/vitest/issues/6992">vitest-dev/vitest#6992</a>). Adding, with a <code>client</code> entry, gets Vite's placement of <code>browser</code> on the client while keeping inheritance, which all three analyses want.</p>
+      <p>Main fields need per-environment values for correctness, not only conditions. Metro's default <code>resolverMainFields</code> is <code>['browser', 'main']</code> (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-config/src/defaults/index.js#L47">defaults</a>), and React Native's is <code>['react-native', 'browser', 'main']</code> (<a href="https://github.com/react/react-native/blob/d6ea9fc1eed3da1bbb74d8a8ad77d539c430a7cf/packages/metro-config/src/index.flow.js#L36-L41"><code>index.flow.js</code></a>). With <code>browser</code> in the list, a server bundle applies a package's <code>browser</code> field replacements. Since Metro 0.88.0 it applies them to the files that <code>exports</code> resolve to as well (<code>unstable_applyBrowserSpecAfterExports</code>, on by default, <a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-resolver/src/resolve.js#L265-L272"><code>resolve.js</code></a>).</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th class="sans">SSR bundle on web, conditions <code>node</code></th><th class="l">Main fields <code>browser, main</code></th><th class="l">Main fields <code>main</code></th></tr></thead>
+      <tbody>
+        <tr><td class="sans"><code>exports: {node, default}</code> with <code>browser: {"./node.js": "./browser.js"}</code></td><td class="l neg">browser.js</td><td class="l">node.js</td></tr>
+        <tr><td class="sans"><code>fs</code> from a package with <code>browser: {fs: false}</code></td><td class="l neg">The empty module</td><td class="l">Not replaced</td></tr>
+      </tbody>
+    </table></div>
+    <div style="display:grid;gap:10px">
+      <h3>Which options vary per environment</h3>
+      <div class="scroll"><table>
+        <thead><tr><th class="sans">Option</th><th class="l">Per environment?</th><th class="l">Mechanism</th></tr></thead>
+        <tbody>
+          <tr><td class="sans"><code>unstable_conditionNames</code>, <code>unstable_conditionsByPlatform</code></td><td class="l">Yes (all three)</td><td class="l">Entry fields that add to the top level</td></tr>
+          <tr><td class="sans"><code>resolverMainFields</code></td><td class="l">Yes (all three)</td><td class="l">An entry field that replaces. Per-platform values are open.</td></tr>
+          <tr><td class="sans"><code>sourceExts</code></td><td class="l">Open: A yes, B later, C no</td><td class="l">Expo only moves <code>.mjs</code> after <code>.js</code> for servers (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L833-L837">L833</a>). If added, it has to stay within the crawled set.</td></tr>
+          <tr><td class="sans"><code>platforms</code>, platform extensions, <code>assetExts</code></td><td class="l">No (all three)</td><td class="l">Crawl-time and server-wide. Expo varies asset output by environment through transform options instead.</td></tr>
+          <tr><td class="sans"><code>preferNativePlatform</code></td><td class="l">No (all three)</td><td class="l">A platform fact, hard-coded today. Expo sets <code>platform !== 'web'</code> for every environment (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L829">L829</a>).</td></tr>
+          <tr><td class="sans"><code>resolveRequest</code>, <code>schemeResolvers</code></td><td class="l">No</td><td class="l">Logic reads <code>context.environment</code>, from step 1</td></tr>
+          <tr><td class="sans"><code>getTransformOptions</code></td><td class="l">Yes (all three)</td><td class="l">Add <code>environment</code> to its options (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/lib/transformHelpers.js#L107-L111"><code>transformHelpers.js</code></a>)</td></tr>
+          <tr><td class="sans"><code>getPolyfills</code></td><td class="l">Yes (all three)</td><td class="l">Add <code>environment</code> to its context (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/lib/getPrependedScripts.js#L33-L37"><code>getPrependedScripts.js</code></a>). Expo empties its streams polyfill for servers in its transformer today (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/metro-config/src/transform-worker/transform-worker.ts#L189-L194"><code>transform-worker.ts</code></a>), because the hook can't tell.</td></tr>
+          <tr><td class="sans"><code>getModulesRunBeforeMainModule</code></td><td class="l">Yes (all three)</td><td class="l">An optional second argument, <code>{platform, environment}</code>. It receives only the entry path today (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/Server.js#L258-L261"><code>Server.js</code></a>), so it can't tell a server bundle from a client one.</td></tr>
+          <tr><td class="sans">Static transformer config</td><td class="l">No (all three)</td><td class="l">Hashed once; transformers branch on <code>options.environment</code></td></tr>
+          <tr><td class="sans">Custom serializers</td><td class="l">No new config</td><td class="l">They read <code>graph.transformOptions.environment</code></td></tr>
+          <tr><td class="sans"><code>createModuleIdFactory</code></td><td class="l">Context, not config</td><td class="l">The planned module ID context step</td></tr>
+          <tr><td class="sans">Reporter <code>bundleDetails</code></td><td class="l">Yes (A, B)</td><td class="l">Add <code>environment</code>. Expo labels server bundles from custom options today.</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="prose stack">
+      <p><strong>The client.</strong> The top-level options are the client's base, and the <code>client</code> entry adds facts that are true only of the client. Step 1 should also normalise <code>environment=client</code> to unset, as it already does for <code>''</code> and <code>null</code> (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/lib/splitBundleOptions.js#L20-L24"><code>splitBundleOptions.js</code></a>), so that both spellings share one graph and its caches. Expo already maps <code>client</code> to undefined (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/middleware/metroOptions.ts#L115"><code>metroOptions.ts</code></a>). All three analyses ask for this, and it is free only until step 1 ships.</p>
+      <p><strong>Lookups.</strong> They must use own properties. With the draft, <code>environment=constructor</code> or <code>environment=toString</code> throws a <code>TypeError</code> during resolution, and <code>platform=constructor</code> does the same through <code>unstable_conditionsByPlatform</code> on main. Metro passes both values from the bundle URL without validation (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/lib/parseBundleOptionsFromBundleRequestUrl.js#L100-L102"><code>platform</code></a>, <a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/lib/parseBundleOptionsFromBundleRequestUrl.js#L135"><code>environment</code></a>).</p>
+      <p><strong>Cache keys.</strong> None of the resolver shapes touches a persistent key. Resolver config isn't in the transform key, apart from <code>unstable_allowVirtualModules</code> (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/DeltaBundler/Transformer.js#L157-L163">L157</a>). The in-memory resolution cache is partitioned by resolver options, which include the environment after step 1 (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro/src/node-haste/DependencyGraph.js#L312-L314"><code>DependencyGraph.js</code></a>). Config is fixed for a server's lifetime. Prepended polyfills are built per graph, so the hook arguments are cache-safe too. Only per-environment transformer config, shape (d), needs a base hash per environment.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>The name</h2>
+    <div class="prose stack">
+      <p>Keep <code>environment</code>. All three analyses reject every alternative. React uses the word for exactly this split, as quoted above. Vite's Environment API names its environments <code>client</code> and <code>ssr</code>, and its RSC plugin adds <code>rsc</code>. Parcel says "Each module in Parcel has an associated environment" (<a href="https://devongovett.me/blog/parcel-rsc.html">How Parcel bundles React Server Components</a>). Expo already sends <code>environment</code> with the values <code>node</code>, <code>react-server</code> and <code>client</code> (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/middleware/metroOptions.ts#L20"><code>MetroEnvironment</code></a>), in two custom-option bags (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/middleware/metroOptions.ts#L407-L410">L407</a>). The cost is collisions with <code>process.env</code>, <code>NODE_ENV</code>, and Babel's <code>envName</code> and <code>api.env()</code>, which all mean development versus production. Metro's docs should never call a mode an environment.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th class="sans">Candidate</th><th class="l">Why not</th></tr></thead>
+      <tbody>
+        <tr><td class="sans"><code>target</code></td><td class="l">Babel's <code>targets</code> (<a href="https://babeljs.io/docs/options#targets">"the environments you support/target"</a>) and TypeScript's <code>target</code> mean language level. webpack's <code>target</code> mixes runtimes (<code>web</code>, <code>node</code>) with ECMAScript versions (<code>es5</code>) and browserslist queries (<a href="https://webpack.js.org/configuration/target/">docs</a>). Parcel's targets are output configurations: "Parcel can compile your source code in multiple different ways simultaneously. These are called targets." <code>metro-resolver</code> already returns an exports <code>target</code> from <code>matchSubpathFromExportsLike</code>. Bun's <code>target</code> is the runtime, but it names the runtime without the role. In React Native, "target" also reads as a build target or a target platform, the confusion this option has to avoid (a judgement, not measured).</td></tr>
+        <tr><td class="sans"><code>runtime</code></td><td class="l">SSR and <code>react-server</code> share a runtime, so it mislabels the distinction that matters. It also collides with <code>metro-runtime</code> and Babel's runtime.</td></tr>
+        <tr><td class="sans"><code>consumer</code></td><td class="l">In Vite it is a binary attribute of an environment, <code>client</code> or <code>server</code> (<a href="https://github.com/vitejs/vite/blob/3567471998e3da315675086f44368e266c9c0e33/packages/vite/src/node/config.ts#L310-L314"><code>config.ts</code></a>), not the dimension itself.</td></tr>
+        <tr><td class="sans"><code>layer</code></td><td class="l">webpack's per-module tag within one compilation. It presumes per-module environment switching, which Metro's RSC design leaves open.</td></tr>
+        <tr><td class="sans"><code>context</code></td><td class="l"><code>ResolutionContext</code> and <code>require.context</code> already use it.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose stack">
+      <p>Analysis C notes that "target" fits the pair of platform and environment, the full description of what a bundle is for. Metro has no API that needs a name for the pair today, so that is a docs-vocabulary option, not a config key.</p>
+      <p><strong>Values.</strong> They stay free-form strings, with <code>client</code> reserved. Analyses A and C suggest naming environments for roles (<code>react-server</code>, <code>ssr</code>) and expressing runtimes as conditions. Expo's <code>react-server</code> asserts both <code>node</code> and <code>workerd</code> (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L868-L872">L868</a>), so one role can deploy to several runtimes. A name like <code>node</code> stops fitting when SSR runs on <code>workerd</code>. Analysis B treats Expo's names as the conventions to document. Three things are not environments: DOM components (the web client with an entry option), development versus production (the mode), and worklets (per-module, inside the client graph).</p>
+      <p><strong><code>conditionNames</code> or <code>conditions</code>.</strong> Metro added <code>unstable_conditionNames</code> and <code>unstable_conditionsByPlatform</code> together in January 2023, as config ahead of package exports support (<a href="https://github.com/react/metro/commit/5c6897eba2ac6d5524f554f11f5baaa5d3156e43"><span class="mono">5c6897e</span></a>), with no rationale recorded. Of the tools checked, only webpack says <code>conditionNames</code>. Node (<code>--conditions</code>), Vite and esbuild say <code>conditions</code>, TypeScript says <code>customConditions</code>, and Metro's own sibling says <code>conditionsByPlatform</code>. Inside environment entries, mirror today's names. Analyses A and C rename the family to <code>conditions</code> when it drops <code>unstable_</code>, since every config edits those keys at that point anyway. Analysis B keeps <code>conditionNames</code> to avoid churn with no change in behaviour. Custom resolvers that read or write <code>context.unstable_conditionNames</code>, as Expo's do, change in that release either way.</p>
+      <p><strong>Prefixes.</strong> <code>environment</code> itself is unprefixed, as settled. Analyses A and C prefix the container, <code>resolver.unstable_environments</code>, because inheritance and the add-or-replace rules are new. Analysis B leaves it unprefixed, to commit to the container and its merge rule. Inside entries, A and B mirror the top-level names exactly, <code>unstable_</code> included, so that one rule holds ("the same name as the option it extends") and one release renames both levels. C drops the inner prefixes, following <code>watcher.unstable_autoSaveCache.{enabled, debounceMs}</code>. That precedent's fields don't mirror top-level options, so it doesn't settle the question. The recommendation is the majority on each: a prefixed container with mirrored inner names.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>The two horizons</h2>
+    <p class="prose">Both horizons ship step 1, reserve <code>client</code> and pass <code>environment</code> to the per-bundle hooks. They differ in step 2, and only the ideal horizon has anything to flip later.</p>
+    <div class="scroll"><table>
+      <thead><tr><th class="sans"></th><th class="l">Closest to Metro today</th><th class="l">Ideal, achievable in months</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">Step 1</td><td class="l">As it is, plus <code>environment=client</code> normalised to unset</td><td class="l">The same</td></tr>
+        <tr><td class="sans">Step 2</td><td class="l">The drafted <code>resolver.unstable_conditionsByEnvironment</code>, additive, with own-property lookups</td><td class="l"><code>resolver.unstable_environments</code>: conditions add, <code>resolverMainFields</code> replaces, a <code>client</code> entry, merged by environment then field, own-property lookups and allowlisted keys</td></tr>
+        <tr><td class="sans">Hooks</td><td class="l"><code>environment</code> for <code>getTransformOptions</code> and <code>getPolyfills</code>, and an optional second argument for <code>getModulesRunBeforeMainModule</code></td><td class="l">The same, plus <code>bundleDetails</code>, <code>Metro.buildGraph</code> and <code>runBuild</code>, and <code>metro build --environment</code></td></tr>
+        <tr><td class="sans">Keeps <code>browser</code> out of web SSR</td><td class="l neg">Only through <code>resolveRequest</code></td><td class="l pos">Through config</td></tr>
+        <tr><td class="sans">Expo's server override</td><td class="l">Stays whole (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L832-L872">L832–872</a>)</td><td class="l">Conditions move to config. Per-platform main fields, <code>.mjs</code> order and <code>preferNativePlatform</code> stay.</td></tr>
+        <tr><td class="sans">Later breaking release</td><td class="l">Nothing to flip, but the draft becomes an overlapping option to retire</td><td class="l">Metro's default <code>browser</code> moves to the <code>client</code> entry. The family drops <code>unstable_</code>, and possibly becomes <code>conditions</code>.</td></tr>
+        <tr><td class="sans">Size</td><td class="l">22 lines of source, excluding tests and docs</td><td class="l">About the draft's size for conditions and main fields, plus a merge case and validation. This is Analysis C's estimate, not prototyped.</td></tr>
+      </tbody>
+    </table></div>
+    <div style="display:grid;gap:10px">
+      <h3>What breaks, and for whom</h3>
+      <div class="scroll"><table>
+        <thead><tr><th class="sans">Change</th><th class="l">Metro users</th><th class="l">React Native community CLI</th><th class="l">Expo (pins Metro)</th></tr></thead>
+        <tbody>
+          <tr><td class="sans">Step 1, with <code>client</code> normalised</td><td class="l">Nothing. With the environment unset, transform keys, resolution keys and graph IDs are byte-identical, and step 1's tests pin the transform key and graph ID.</td><td class="l">Nothing. Babel plugins see <code>caller.environment</code> only once <code>@react-native/metro-babel-transformer</code> forwards it, because it lists its caller keys (<a href="https://github.com/react/react-native/blob/d6ea9fc1eed3da1bbb74d8a8ad77d539c430a7cf/packages/react-native-babel-transformer/src/index.js#L206-L214"><code>index.js</code></a>).</td><td class="l">Nothing on the bump: Expo sends <code>resolver.environment</code> and <code>transform.environment</code>, not <code>environment</code>. Adopting <code>environment</code> costs one transform cache miss per file.</td></tr>
+          <tr><td class="sans">Hook arguments</td><td class="l">Nothing at runtime. A Flow config that annotates <code>getTransformOptions</code>' options as an exact <code>{dev, platform}</code> must widen the annotation (<a href="https://github.com/react/metro/blob/38953b56ccb28b9e81c97b91569c658f565d5fe4/packages/metro-config/src/types.js#L46-L49"><code>GetTransformOptionsOpts</code></a> is exact). TypeScript and untyped configs are unaffected.</td><td class="l">Nothing</td><td class="l">Nothing. Expo calls <code>getModulesRunBeforeMainModule</code> itself with one argument (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/metro-config/src/serializer/chunking/Chunk.ts#L129-L131"><code>Chunk.ts</code></a>), so the second argument has to be optional. Expo can drop its streams-polyfill transform workaround.</td></tr>
+          <tr><td class="sans">Step 2, closest</td><td class="l">Nothing: the map defaults to <code>{}</code></td><td class="l">Nothing, but its global <code>react-native</code> condition reaches server bundles and config can't remove it</td><td class="l">Nothing. It can move <code>react-server</code> into config, and keeps its override.</td></tr>
+          <tr><td class="sans">Step 2, ideal</td><td class="l">Nothing: absent by default</td><td class="l">Nothing: it defines no environments</td><td class="l">Nothing. It can partition its conditions into the map and delete the conditions half of its override. Its tvOS and macOS fallback has to read conditions from the context.</td></tr>
+          <tr><td class="sans">Flip: <code>browser</code> moves to <code>client</code></td><td class="l neg">Configs whose top-level <code>unstable_conditionsByPlatform</code> lacks <code>web: ['browser']</code> get it back for web client bundles</td><td class="l">Nothing: its config sets no platform map (<a href="https://github.com/react/react-native/blob/d6ea9fc1eed3da1bbb74d8a8ad77d539c430a7cf/packages/metro-config/src/index.flow.js#L36-L41"><code>index.flow.js</code></a>). Moving <code>react-native</code> from <code>unstable_conditionNames</code> to <code>client</code> is React Native's own call, and changes only configs that replace <code>unstable_conditionNames</code>.</td><td class="l">Nothing. Its own <code>web: ['browser']</code> (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/metro-config/src/ExpoMetroConfig.ts#L308-L318"><code>ExpoMetroConfig.ts</code></a>) becomes a harmless duplicate.</td></tr>
+          <tr><td class="sans">Unprefix, and the <code>conditions</code> rename</td><td class="l neg">Every config that sets the condition options</td><td class="l"><code>@react-native/metro-config</code> renames <code>unstable_conditionNames</code> in the React Native release that takes the Metro bump</td><td class="l">Renames in <code>@expo/metro-config</code>, and in the context fields its resolvers write, on the bump that carries it</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="prose stack">
+      <p>Staying non-breaking compromises the defaults, not the shape. Three defaults put runtime facts in the shared base: Metro's <code>browser</code> in <code>unstable_conditionsByPlatform.web</code> and in <code>resolverMainFields</code>, and React Native's universal <code>react-native</code> condition. A framework can partition its own defaults on day one, because the map is the opt-in. Main fields can't be fixed by a <code>client</code> default, since a <code>client</code> value replaces and so shadows a user's top-level value, so every server environment sets its own (Analysis C).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Where the analyses agreed and disagreed</h2>
+    <p class="prose">The analyses agree on the model and most of the design. Where they split, it is usually two to one. Each split is resolved below, either on the evidence or as an open decision with a recommendation.</p>
+    <div class="scroll"><table class="fit">
+      <thead><tr><th class="sans">Topic</th><th class="l">Analysis A</th><th class="l">Analysis B</th><th class="l">Analysis C</th><th class="l">Resolution</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="5">Agreed by all three</td></tr>
+        <tr><td class="sans">Platform and environment</td><td class="l" colspan="3">Separate axes; keep both. Platform is what output renders for; environment is the runtime and React role. Prior art's single axis is Metro's environment.</td><td class="l">Holds</td></tr>
+        <tr><td class="sans">Conditions</td><td class="l" colspan="3">Come from both axes. Platform identity conditions must reach server bundles. No precedence: a set, matched in the package's key order.</td><td class="l">Holds; resolver results above</td></tr>
+        <tr><td class="sans">Shape family</td><td class="l" colspan="3">A resolver-scoped, environment-major map computed in <code>ModuleResolver</code>. Reject (b), (c), (d) and (f).</td><td class="l">Holds</td></tr>
+        <tr><td class="sans">Merging</td><td class="l" colspan="3"><code>mergeConfig</code> replaces maps wholesale; the new map needs a by-environment merge</td><td class="l">Holds; ran <code>mergeConfig</code></td></tr>
+        <tr><td class="sans">Inheritance</td><td class="l" colspan="3">Environments inherit the top level</td><td class="l">Holds; Vite's non-inheritance broke vitest-dev/vitest#6992</td></tr>
+        <tr><td class="sans">Main fields</td><td class="l" colspan="3">Vary per environment and replace</td><td class="l">Holds; <code>browser</code> field replacements reach server bundles</td></tr>
+        <tr><td class="sans"><code>client</code> in URLs</td><td class="l" colspan="3">Normalise <code>environment=client</code> to unset in step 1, before it ships</td><td class="l">Holds</td></tr>
+        <tr><td class="sans">Hook arguments</td><td class="l" colspan="3"><code>environment</code> for <code>getTransformOptions</code>, <code>getPolyfills</code>, <code>getModulesRunBeforeMainModule</code>. A and C put it in the near term, B in the ideal horizon.</td><td class="l">Independent and additive; ship with either</td></tr>
+        <tr><td class="sans">Lookups</td><td class="l" colspan="3">Own-property only, in the new map and in <code>unstable_conditionsByPlatform</code></td><td class="l">Holds; reproduced the <code>TypeError</code></td></tr>
+        <tr><td class="sans">Name</td><td class="l" colspan="3">Keep <code>environment</code>; reject <code>target</code>, <code>runtime</code>, <code>consumer</code>, <code>layer</code>, <code>context</code></td><td class="l">Holds</td></tr>
+        <tr class="group"><td colspan="5">Split</td></tr>
+        <tr><td class="sans">Semantics of an entry</td><td class="l">A value replaces; a function computes</td><td class="l">Conditions add; lists replace</td><td class="l">Conditions add; lists replace</td><td class="l">B and C hold for conditions: they compose with user additions, and A's value form doesn't</td></tr>
+        <tr><td class="sans">A <code>client</code> entry</td><td class="l">An error</td><td class="l">Applies to unset</td><td class="l">Applies to unset</td><td class="l">B and C; it follows from adding</td></tr>
+        <tr><td class="sans">The draft as step 2</td><td class="l">Ship it only in the closest horizon; recommends (e) instead</td><td class="l">Don't ship it as it is</td><td class="l">Only if a <code>react-server</code> condition is needed before the shape is agreed</td><td class="l">All prefer a structured map. The draft is a stopgap only.</td></tr>
+        <tr><td class="sans">Default <code>browser</code> flip</td><td class="l">Not needed under override</td><td class="l">Flag, then flip</td><td class="l">Flip; the map is the opt-in</td><td class="l">Follows from adding. Recommended, flagged first.</td></tr>
+        <tr><td class="sans">Per-platform main fields</td><td class="l">Function form</td><td class="l">Not addressed; claims Expo can drop its whole override</td><td class="l">Stays in resolvers; a platform-axis gap</td><td class="l">Open. Recommend C, and widen to functions later if needed.</td></tr>
+        <tr><td class="sans"><code>sourceExts</code></td><td class="l">Yes</td><td class="l">Later</td><td class="l">No</td><td class="l">Open. Recommend deferring; Expo's only use is a reorder.</td></tr>
+        <tr><td class="sans">Container key</td><td class="l"><code>unstable_environments</code></td><td class="l"><code>environments</code></td><td class="l"><code>unstable_environments</code></td><td class="l">Recommend the prefix (A and C)</td></tr>
+        <tr><td class="sans">Keys inside entries</td><td class="l">Mirror, with <code>unstable_</code></td><td class="l">Mirror, with <code>unstable_</code></td><td class="l">Unprefixed</td><td class="l">Recommend mirroring (A and B)</td></tr>
+        <tr><td class="sans"><code>conditions</code> rename</td><td class="l">At the unprefix release</td><td class="l">Never</td><td class="l">At the unprefix release</td><td class="l">Open. Recommend renaming then (A and C).</td></tr>
+        <tr><td class="sans">Environment values</td><td class="l">Name for roles</td><td class="l">Document Expo's names</td><td class="l">Name for roles</td><td class="l">Docs use role names; values stay free-form</td></tr>
+        <tr class="group"><td colspan="5">Raised by one or two</td></tr>
+        <tr><td class="sans">Config-reading resolvers</td><td class="l">Raised</td><td class="l">Not raised</td><td class="l">Raised, with the tvOS and macOS case</td><td class="l">Accepted; inferred from code, not reproduced</td></tr>
+        <tr><td class="sans">Client-reference mismatch</td><td class="l">Re-resolve each client reference in the client environment when building reference sets, and warn on a mismatch</td><td class="l">Not raised</td><td class="l">Notes the server's resolution decides</td><td class="l">Worth adding to the reference-sets step</td></tr>
+        <tr><td class="sans">Unknown environment names</td><td class="l">Not raised</td><td class="l">Top level only; maybe warn</td><td class="l">Unbounded values from URLs; defer declaring them</td><td class="l">Open; defer</td></tr>
+        <tr><td class="sans"><code>react-native</code> on native servers</td><td class="l">Two owners</td><td class="l">Expo drops the condition but keeps the main field</td><td class="l">The framework decides by placement</td><td class="l">The framework's call; the shape supports either</td></tr>
+      </tbody>
+    </table></div>
+    <div style="display:grid;gap:10px">
+      <h3>Claims corrected or dropped</h3>
+      <ul class="tight prose">
+        <li><strong>Analysis B: "Expo can delete its entire server override"</strong> with per-environment main fields and <code>sourceExts</code>. Corrected. Expo's <code>react-server</code> and SSR main fields differ between web and native (<a href="https://github.com/expo/expo/blob/fc9e0cccc2a67706b7c9831ccd6f151208f7d964/packages/@expo/cli/src/start/server/metro/withMetroMultiPlatform.ts#L845-L865">L845–865</a>), which one list per environment can't express, and its <code>preferNativePlatform</code> override is per platform.</li>
+        <li><strong>Analysis B: the flip breaks only configs that remove <code>browser</code> on purpose.</strong> Corrected. It also changes configs that replaced the platform map for another reason.</li>
+        <li><strong>Analysis C: the opt-out from the flip is <code>client: {}</code>.</strong> Corrected. Under a merge by environment then field, which all three recommend, an empty entry keeps the default's fields. The opt-out is <code>client: {unstable_conditionsByPlatform: {}}</code>.</li>
+        <li><strong>Analysis A: vitejs/vite#18648 stopped SSR inheriting <code>resolve.conditions</code>.</strong> Corrected to <a href="https://github.com/vitejs/vite/pull/18395">vitejs/vite#18395</a>. #18648 only exported the default lists.</li>
+        <li><strong>Analysis A: making <code>GetTransformOptionsOpts</code> inexact avoids the Flow break.</strong> Dropped. Flow 0.341.0 rejects a hand-written exact <code>{dev, platform}</code> annotation against both an exact and an inexact widened type.</li>
+        <li><strong>Analysis C: Vite's server conditions are "the client defaults minus <code>browser</code>".</strong> Corrected. The server default is <code>module</code>, <code>node</code>, <code>development|production</code>, and the client's is <code>module</code>, <code>browser</code>, <code>development|production</code>. The main-field claim holds.</li>
+      </ul>
+      <p class="note prose">Claims that Analysis B labelled as from memory (Vite's per-environment conditions, WinterTC's <code>react-native</code> key) were checked and hold. Analysis C's observation that React's Flight server package resolves a web <code>react-server</code> bundle that asserts <code>browser</code> and <code>edge-light</code> to its edge build only because its <code>exports</code> lists <code>edge-light</code> first holds against react-server-dom-webpack 19.3.1's published tarball.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Decisions left open</h2>
+    <div class="prose">
+      <ul class="tight">
+        <li><strong>Function values in entries.</strong> They let main fields vary by platform inside an environment, at the cost of opaque config and purity rules. Recommendation: none at first. Accepting functions later is a widening that breaks no config.</li>
+        <li><strong>Per-environment <code>sourceExts</code>.</strong> The only use found is Expo moving <code>.mjs</code> after <code>.js</code> for servers. Recommendation: defer. If added, replace within the crawled set, validated at load.</li>
+        <li><strong>Key names.</strong> Recommendation: <code>resolver.unstable_environments</code>, with entry keys that mirror the top-level names exactly.</li>
+        <li><strong>The <code>conditions</code> rename.</strong> Recommendation: rename when the family drops <code>unstable_</code>, accepting the old names with a warning for one release.</li>
+        <li><strong>Unknown environment names.</strong> A warning when the map is non-empty and the name has no entry, or declared environments. Recommendation: defer until Metro acts on an environment beyond config.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Recommendation</h2>
+    <div class="prose">
+      <ul class="tight">
+        <li>Normalise <code>environment=client</code> to unset in step 1, before it ships.</li>
+        <li>Land <code>resolver.unstable_environments</code> as step 2 instead of the drafted <code>unstable_conditionsByEnvironment</code>: conditions add, <code>resolverMainFields</code> replaces, a <code>client</code> entry, a merge by environment then field, own-property lookups and allowlisted keys. Fix the same lookup in <code>unstable_conditionsByPlatform</code>.</li>
+        <li>Pass <code>environment</code> to <code>getTransformOptions</code> and <code>getPolyfills</code>, and as an optional second argument to <code>getModulesRunBeforeMainModule</code>. Add it to <code>bundleDetails</code>, <code>Metro.buildGraph</code> and the CLI.</li>
+        <li>Document the partition from day one: the top level holds facts for every bundle, and <code>client</code> holds client-runtime facts. Then flag, and flip in a breaking release, Metro's default <code>browser</code> onto the <code>client</code> entry.</li>
+        <li>Keep the name <code>environment</code>. Decide the <code>conditions</code> rename when the family drops <code>unstable_</code>.</li>
+        <li>When building reference sets, re-resolve each client reference in the client environment and warn on a mismatch.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Method</h2>
+    <div class="prose stack">
+      <p>Three analyses were produced independently by AI agents from the same brief: the question, the context, and settled constraints such as the unprefixed <code>environment</code> option and the client as the absent environment. Each read Metro's source, Expo's source and prior art. A fourth agent reconciled them. It checked every disputed claim, and every load-bearing claim made by only one analysis, against the code at the commits in the header, and dropped or corrected those that didn't hold. Judgements and inferences are labelled where they appear.</p>
+      <p>Metro code was read at step 1 (<span class="mono">38953b5</span>, on main <span class="mono">136bb79</span>) and at a draft of step 2, whose resolver change is three lines in <code>matchSubpathFromExportsLike</code> that append the conditions for <code>context.environment</code>. <code>mergeConfig</code> and <code>metro-resolver</code> were run from the draft's checkout, where both behave as at step 1 when the new option is unset. The resolver script builds in-memory packages with <code>metro-resolver</code>'s test helper, computes each design's effective options, and resolves through <code>Resolver.resolve</code>. Package <code>exports</code> key orders come from the published tarballs, because the npm registry's metadata lists <code>ws</code>'s conditions in a different order. The Flow result comes from Flow 0.341.0 on a standalone file. Expo was read at <span class="mono">fc9e0cc</span>, React Native at <span class="mono">d6ea9fc</span>, Vite at <span class="mono">3567471</span> and React's RFCs at <span class="mono">c15bc9d</span>. Documentation pages were read on 2026-11-22.</p>
+      <p>Not verified: Expo's tvOS and macOS server-condition loss (read from the order of its resolvers, not run); how Next.js and Parcel handle a client reference whose server and client resolutions differ; and the size estimate for the recommended step 2, which has not been prototyped.</p>
+    </div>
+    <details class="prose">
+      <summary>Resolver matrix script</summary>
+<pre>// Resolves mock packages with metro-resolver under the effective options each
+// candidate design gives a bundle. Usage: node matrix.js &lt;metro checkout&gt;
+'use strict';
+const path = require('node:path');
+const METRO = process.argv[2];
+require(path.join(METRO, 'packages/metro-babel-register')).unstable_registerForMetroMonorepo();
+const Resolver = require(path.join(METRO, 'packages/metro-resolver/src/index.js'));
+const {createResolutionContext} = require(path.join(METRO, 'packages/metro-resolver/src/__tests__/utils.js'));
+
+const nm = '/root/node_modules';
+const pkg = (name, json, files) =&gt; ({
+  [`${nm}/${name}/package.json`]: JSON.stringify({name, ...json}),
+  ...Object.fromEntries(files.map(f =&gt; [`${nm}/${name}/${f}`, ''])),
+});
+const base = {
+  ...createResolutionContext({
+    '/root/app/index.js': '',
+    // ws@8.23.0's "exports", in the key order of its published tarball.
+    ...pkg('ws', {main: 'index.js', browser: 'browser.js', exports: {'.': {browser: './browser.js', import: './wrapper.mjs', require: './index.js'}}}, ['index.js', 'browser.js', 'wrapper.mjs']),
+    ...pkg('nav-lib', {exports: {'.': {ios: './ios.js', android: './android.js', default: './default.js'}}}, ['ios.js', 'android.js', 'default.js']),
+    ...pkg('multi', {exports: {'.': {'react-native': './native.js', browser: './browser.js', node: './node.js', default: './default.js'}}}, ['native.js', 'browser.js', 'node.js', 'default.js']),
+    ...pkg('redir', {exports: {'.': {node: './node.js', default: './default.js'}}, browser: {'./node.js': './browser.js'}}, ['node.js', 'default.js', 'browser.js']),
+    ...pkg('uses-fs', {main: 'index.js', browser: {fs: false}}, ['index.js']),
+  }),
+  originModulePath: '/root/app/index.js',
+  unstable_enablePackageExports: true,
+};
+const run = (ctx, name, platform, origin) =&gt; {
+  try {
+    const r = Resolver.resolve({...base, ...ctx, ...(origin &amp;&amp; {originModulePath: origin})}, name, platform);
+    return r.type === 'sourceFile' ? path.relative(nm, r.filePath) : r.type;
+  } catch (e) {
+    return e.constructor.name;
+  }
+};
+
+// Framework config: runtime facts plus a user's platform UI facts.
+const mainFields = ['react-native', 'browser', 'main'];
+const top = {
+  unstable_conditionNames: [],
+  unstable_conditionsByPlatform: {ios: ['react-native', 'ios'], android: ['react-native', 'android'], web: ['browser']},
+  mainFields,
+};
+const envConditions = {'react-server': ['node', 'react-server'], ssr: ['node']};
+const strip = byPlatform =&gt; Object.fromEntries(Object.entries(byPlatform).map(([p, cs]) =&gt; [p, cs.filter(c =&gt; c !== 'browser' &amp;&amp; c !== 'react-native')]));
+
+const designs = {
+  // The drafted map: adds to everything at the top level.
+  'draft (additive)': env =&gt; ({...top, environment: env, unstable_conditionsByEnvironment: envConditions}),
+  // Expo today, and a field override written as a value.
+  'replace / override value': env =&gt; (env ? {...top, unstable_conditionNames: envConditions[env], unstable_conditionsByPlatform: {}} : top),
+  // A field override written as a function of the inherited value.
+  'override function': env =&gt; (env ? {...top, unstable_conditionNames: envConditions[env], unstable_conditionsByPlatform: strip(top.unstable_conditionsByPlatform)} : top),
+  // Additive, with runtime facts on an addressable client entry.
+  'additive + client': env =&gt; {
+    const entry = env ? {names: envConditions[env], byPlatform: {}} : {names: [], byPlatform: {web: ['browser'], ios: ['react-native'], android: ['react-native']}};
+    const ui = {ios: ['ios'], android: ['android']};
+    const byPlatform = Object.fromEntries(['ios', 'android', 'web'].map(p =&gt; [p, [...(ui[p] ?? []), ...(entry.byPlatform[p] ?? [])]]));
+    return {...top, unstable_conditionNames: entry.names, unstable_conditionsByPlatform: byPlatform};
+  },
+};
+
+const cases = [
+  [undefined, 'ios', 'multi'],
+  [undefined, 'ios', 'nav-lib'],
+  ['ssr', 'web', 'ws'],
+  ['react-server', 'web', 'multi'],
+  ['react-server', 'ios', 'nav-lib'],
+  ['react-server', 'ios', 'multi'],
+];
+console.log(['bundle', 'package', ...Object.keys(designs)].join(' | '));
+for (const [env, platform, name] of cases) {
+  console.log([`${env ?? 'client'} ${platform}`, name, ...Object.values(designs).map(d =&gt; run(d(env), name, platform))].join(' | '));
+}
+
+// React Native's default config puts `react-native` in the global list.
+const rn = {unstable_conditionNames: ['react-native'], unstable_conditionsByPlatform: {web: ['browser']}, mainFields};
+console.log('RN defaults, draft, react-server web multi |', run({...rn, environment: 'react-server', unstable_conditionsByEnvironment: envConditions}, 'multi', 'web'));
+
+// The "browser" main field in a server bundle whose conditions are already right.
+const server = {unstable_conditionNames: ['node'], unstable_conditionsByPlatform: {}};
+for (const fields of [['browser', 'main'], ['main']]) {
+  console.log(`ssr web, mainFields ${JSON.stringify(fields)} | redir:`, run({...server, mainFields: fields}, 'redir', 'web'), '| fs from uses-fs:', run({...server, mainFields: fields}, 'fs', 'web', `${nm}/uses-fs/index.js`));
+}
+
+// Object.prototype keys from a bundle URL.
+for (const [environment, platform] of [['constructor', 'ios'], ['toString', 'ios'], [undefined, 'constructor']]) {
+  console.log(`environment=${environment} platform=${platform} |`, run({...designs['draft (additive)'](environment)}, 'multi', platform));
+}</pre>
+    </details>
+    <details class="prose">
+      <summary><code>mergeConfig</code> script</summary>
+<pre>// Checks how metro-config's mergeConfig composes map-valued resolver options.
+// Usage: BABEL_DISABLE_CACHE=1 node merge.js &lt;metro checkout&gt;
+'use strict';
+const path = require('node:path');
+const METRO = process.argv[2];
+require(path.join(METRO, 'packages/metro-babel-register')).unstable_registerForMetroMonorepo();
+const {mergeConfig} = require(path.join(METRO, 'packages/metro-config/src/loadConfig.js'));
+const {default: getDefaultConfig} = require(path.join(METRO, 'packages/metro-config/src/defaults/index.js'));
+
+(async () =&gt; {
+  const defaults = await getDefaultConfig('/tmp/project');
+  const show = (label, value) =&gt; console.log(label.padEnd(58), JSON.stringify(value));
+
+  show('defaults unstable_conditionsByPlatform', defaults.resolver.unstable_conditionsByPlatform);
+  show('defaults unstable_conditionNames', defaults.resolver.unstable_conditionNames);
+  show('defaults resolverMainFields', defaults.resolver.resolverMainFields);
+  show('defaults unstable_conditionsByEnvironment', defaults.resolver.unstable_conditionsByEnvironment);
+
+  const framework = {
+    resolver: {
+      unstable_conditionsByEnvironment: {'react-server': ['react-server'], node: ['node']},
+      environments: {'react-server': {unstable_conditionNames: ['react-server']}},
+    },
+    environments: {'react-server': {resolver: {unstable_conditionNames: ['react-server']}}},
+  };
+  const user = {
+    resolver: {
+      unstable_conditionsByEnvironment: {worker: ['worker']},
+      environments: {worker: {unstable_conditionNames: ['worker']}},
+    },
+    environments: {worker: {resolver: {}}},
+  };
+  const merged = mergeConfig(defaults, framework, user);
+  show('framework+user: unstable_conditionsByEnvironment', merged.resolver.unstable_conditionsByEnvironment);
+  show('framework+user: resolver.environments', merged.resolver.environments);
+  show('framework+user: top-level environments', merged.environments);
+
+  const macos = mergeConfig(defaults, {resolver: {unstable_conditionsByPlatform: {macos: ['react-native']}}});
+  show('user sets {macos}: unstable_conditionsByPlatform', macos.resolver.unstable_conditionsByPlatform);
+
+  const scheme = mergeConfig(defaults, {resolver: {schemeResolvers: {a: () =&gt; null}}}, {resolver: {schemeResolvers: {b: () =&gt; null}}});
+  show('schemeResolvers keys after two layers', Object.keys(scheme.resolver.schemeResolvers));
+})().catch(e =&gt; {
+  console.error(e);
+  process.exit(1);
+});</pre>
+    </details>
+  </section>
+</main>
+</body>
+</html>
