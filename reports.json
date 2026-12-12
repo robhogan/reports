@@ -79,6 +79,11 @@
         "n": 1,
         "date": "2026-12-12",
         "note": "First published."
+      },
+      {
+        "n": 2,
+        "date": "2026-12-12",
+        "note": "Every commit measured on its own, on Linux and Windows, with Bluesky, change handling, restarts and monorepo tables"
       }
     ]
   },
