@@ -70,6 +70,19 @@
     ]
   },
   {
+    "slug": "metro-incremental-resolution",
+    "title": "Making incremental resolution cheap",
+    "description": "What eleven changes to Metro's incremental resolution buy in build time, heap, change handling and restarts, measured on Mattermost and a generated monorepo.",
+    "date": "2026-12-12",
+    "revisions": [
+      {
+        "n": 1,
+        "date": "2026-12-12",
+        "note": "First published."
+      }
+    ]
+  },
+  {
     "slug": "metro-lazily-define-modules",
     "title": "Lazy module definition on two phones",
     "description": "Startup time and memory with Metro's serializer.unstable_lazilyDefineModules in a 5,000-module React Native app on an iPhone 12 mini and a Galaxy A16: lower memory everywhere, no time change on iOS, and a 1–3% cost on Android when nearly every module runs at startup.",

@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Making incremental resolution cheap</title>
+<meta name="description" content="What eleven changes to Metro&#x27;s incremental resolution buy in build time, heap, change handling and restarts, measured on Mattermost and a generated monorepo.">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../../assets/report-b1b7feff6a.css">
+<style>
+.ladder { display: grid; gap: 2px; border: 1px solid var(--rule); padding: 16px; }
+.ladder-head, .ladder-row { display: grid; grid-template-columns: minmax(0, 16rem) repeat(var(--cols), minmax(0, 1fr)); gap: 14px; align-items: center; }
+.ladder-head { padding-bottom: 6px; border-bottom: 1px solid var(--rule); margin-bottom: 4px; align-items: end; }
+.ladder-head .col { font: 600 0.82rem/1.25 var(--font-body); }
+.ladder-head .col small { display: block; font: 0.72rem/1.3 var(--font-mono); color: var(--fg-3); font-weight: 400; }
+.ladder-row .lbl { font: 0.8rem/1.3 var(--font-body); color: var(--fg); }
+.ladder-row .lbl b { font: 500 0.75rem/1 var(--font-mono); color: var(--fg-3); margin-right: 6px; }
+.ladder-row.base .lbl, .ladder-row.total .lbl { color: var(--fg-2); font-style: italic; }
+.ladder-row.total { border-top: 1px solid var(--rule); padding-top: 4px; margin-top: 2px; }
+.ladder svg { display: block; width: 100%; height: 24px; overflow: visible; }
+.ladder .axis { position: relative; height: 14px; margin-top: 6px; }
+.ladder .axis span { position: absolute; top: 0; transform: translateX(-50%); font: 10px/14px var(--font-mono); color: var(--fg-3); white-space: nowrap; }
+.ladder .cell { display: grid; grid-template-columns: minmax(0, 1fr) 3.4rem; gap: 6px; align-items: center; }
+.ladder .val { font: 0.72rem/1 var(--font-mono); color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ladder .val.pos { color: var(--faster); }
+.ladder .val.neg { color: var(--slower); }
+.ladder .tick { stroke: var(--rule); }
+.ladder .off { stroke: var(--fg-3); stroke-dasharray: 2 2; }
+.ladder .bar-f { fill: var(--faster); }
+.ladder .bar-s { fill: var(--slower); }
+.ladder .bar-n { fill: var(--fg-3); opacity: 0.55; }
+.ladder .bar-0 { fill: var(--fg-3); opacity: 0.3; }
+.ladder .mark { stroke: var(--fg-3); }
+.ladder .hit { fill: transparent; }
+.ladder-row:hover .lbl { color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.85rem; color: var(--fg-2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.legend i.dash { width: 0; height: 12px; border-left: 1px dashed var(--fg-3); border-radius: 0; margin-left: 5px; margin-right: 11px; }
+.tip { position: fixed; pointer-events: none; background: var(--fg); color: var(--bg); font: 0.78rem/1.45 var(--font-mono); padding: 8px 10px; border-radius: 4px; max-width: 340px; z-index: 10; }
+.appendix h3 { margin-top: 8px; }
+.appendix h3 .n { font: 500 0.85rem/1 var(--font-mono); color: var(--fg-3); margin-right: 8px; }
+@media (max-width: 640px) {
+  .ladder-head, .ladder-row { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 8px; }
+  .ladder-head > :first-child { display: none; }
+  .ladder-row .lbl { grid-column: 1 / -1; margin-top: 6px; }
+  .ladder .cell { grid-template-columns: minmax(0, 1fr) 2.7rem; gap: 4px; }
+  .ladder .val { font-size: 0.66rem; }
+  .ladder .axis { display: none; }
+  .ladder { padding: 10px; }
+}
+</style>
+</head>
+<body>
+<div class="snapshot-banner"><div>Revision 1 of this report, published 2026-12-12. <a href="../../">Read the latest version</a> · <a href="../../#revisions">All revisions</a></div></div>
+<main class="page">
+  <header>
+    <div class="eyebrow">react/metro · benchmark</div>
+    <h1>Making incremental resolution cheap</h1>
+    <p class="lede">What each of eleven changes to Metro's <code>resolver.unstable_incrementalResolution</code> buys in build time, heap, change handling and restarts, measured on Mattermost and on a generated monorepo.</p>
+    <div class="meta">
+      <span>react/metro main <span class="mono">96f3023</span></span><span>Node 24.21.0</span><span>Mattermost iOS, Bluesky iOS, generated monorepo</span><span>Linux and Windows 11</span><span>Measured 2026-12-12</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>Summary</h2>
+    <div class="verdict">
+      <div><span class="k">Flag's build cost</span><span class="v pos">+9.2% → noise</span><span class="d">Warm one-shot Mattermost build against main with the flag off: +489 ms on main, +21 ms (−25 to +103, 95% CI) with all eleven changes.</span></div>
+      <div><span class="k">Flag's extra heap</span><span class="v pos">+79 → +38 MB</span><span class="d">Retained after the same build. Changes 1–3 do all of it.</span></div>
+      <div><span class="k">package.json edit</span><span class="v pos">7,320 → 0 modules</span><span class="d">Revisited when a dependency's <code>description</code> changes: every module on main (1.2 s), none with changes 5–8. A new symlink revisits 8.</span></div>
+      <div><span class="k">Dev server restart</span><span class="v pos">−22%</span><span class="d">Restarted with a declared resolver key: 3,128 ms to the first bundle against 3,990 with the flag off.</span></div>
+    </div>
+    <div class="prose stack">
+      <p>With all eleven changes, turning incremental resolution on no longer slows a warm Mattermost build, and halves the heap it adds. Changes 1–3 do almost all of that: each distinct file system lookup is recorded once and shared by every resolution that repeats it, instead of being copied into hash sets per resolution. Changes 4–8 make change handling proportional to the change: a saved file no longer scans every record, and a <code>package.json</code> or symlink change revisits only the modules it can affect instead of the whole graph, which also makes those changes far cheaper than main with the flag off. Changes 9–11 save held resolutions with the file map, so a restarted dev server resolves only what changed since it stopped.</p>
+      <p>The catch is scale and custom resolvers. In a generated monorepo of 682,000 modules, adding a file still scans every held record, in 642 ms against main's 386 ms. Persistence also needs a custom <code>resolveRequest</code> to declare a cache key, so a project whose resolver doesn't, such as one run through Expo CLI, restores nothing yet.</p>
+    </div>
+  </section>
+
+  <section id="tradeoffs">
+    <h2>What gets worse</h2>
+    <div class="tradeoffs">
+      <div class="tradeoff"><span class="sev high">+66% per add</span><div><span class="t">In a very large monorepo, adding a file costs more than on main</span><span class="b">Change 4 makes edits free, but an addition or removal still matches every held record, and records of shared lookups (change 3) scan slower than main's sets. At 682,000 modules and 1.2 million held resolutions, an add costs 642 ms against main's 386 ms, per event (measured with changes 1–3). An index from each path to the records that observed it removes the scan, at a heap cost. It's built and measured separately, and isn't part of this stack.</span></div></div>
+      <div class="tradeoff"><span class="sev med">~280 MB at scale</span><div><span class="t">Change 3's lookup memo is held until the next change</span><span class="b">Remembered lookups live for the epoch, which in a dev server lasts until the next file change, idle time included. At 682,000 modules the memo is 282 MB of a 1,530 MB heap (measured with changes 1–3 by recreating the module resolver). Releasing it after a second of idle time is built and measured separately.</span></div></div>
+      <div class="tradeoff"><span class="sev med">Opt-in</span><div><span class="t">Persistence needs a key from every custom resolver</span><span class="b">A restore can't see what a custom <code>resolveRequest</code> reads outside its <code>context</code>, so change 11 saves nothing unless each function in the resolver config declares <code>getCacheKey()</code>. Mattermost's resolver had one added for these measurements. Expo CLI's resolver chain declares none, and Expo replaces <code>createFileMap</code> with its own fork, so an Expo project saves and restores nothing until both support it.</span></div></div>
+      <div class="tradeoff"><span class="sev low">Slower saves</span><div><span class="t">Each file map save writes the held resolutions too</span><span class="b">Saves happen on the main thread, after edits stop, off the path from a saved file to an updated bundle. On Mattermost one serialisation took about 140 ms with resolutions against 27 ms without (a single measurement on a loaded Mac, so direction only).</span></div></div>
+      <div class="tradeoff"><span class="sev low">Contract</span><div><span class="t">A custom resolver that reads a package.json behind Metro's back isn't refreshed when it changes</span><span class="b">Changes 5 and 7 replace the graph reset with the records, which see only manifests read through <code>context</code>. The docs say so. With the flag on, manifests from <code>context.getPackage()</code> are <code>Proxy</code> objects, so <code>structuredClone</code> of one throws. Spread, property access and <code>JSON.stringify</code> work.</span></div></div>
+      <div class="tradeoff"><span class="sev low">≤3% of resolution</span><div><span class="t">A little resolution time with the flag off</span><span class="b">Change 3's memo check, change 6 and the context lookup fix under the stack all run with the flag off too. On Mattermost, changes 1–3 with the flag off resolve 39 ms (2.9%) slower than main, while the whole build measured 25 ms faster (95% CI −54 to −1). Change 6 alone measured +23 ms (+2.6%) of Bluesky's flag-off resolution, which isn't explained.</span></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Where the cost was on main</h2>
+    <div class="prose stack">
+      <p>With <code>resolver.unstable_incrementalResolution</code> on, every resolution records what it observed: each path whose existence it checked, including the candidates it didn't find, each file whose content it read (in practice <code>package.json</code> files) and each Haste name it looked up. <code>ResolutionCache</code> holds each resolution with that record and the modules given it. On a change event, <code>ObservationIndex</code> matches the event against every held record, removes the resolutions it may affect and hands their modules to <code>DeltaCalculator</code> to revisit. Everything else is served from the cache. With the flag off, Metro instead throws its whole resolution cache away on any change, and revisits only modules that changed.</p>
+      <p>On main that design is correct but costs too much to turn on by default:</p>
+      <ul class="tight">
+        <li><strong>Builds:</strong> The flag adds 489 ms (+9.2%) to a warm one-shot Mattermost iOS build, with resolution 350 ms slower and 79 MB more retained. Process CPU rises 2.5–3 times as much as wall time, and about two thirds of the extra CPU is garbage collection of the records, mostly on V8's helper threads.</li>
+        <li><strong>Saving a file:</strong> Every change event scans every held record. On Mattermost a saved file reaches the updated graph 32 ms later than with the flag off. In a generated monorepo of 682,000 modules the scan is 354 ms per edit.</li>
+        <li><strong>A package.json or symlink change</strong> resets the graph, with the flag on or off: every module is revisited, 7,320 modules in 1.2–1.6 s on Mattermost, 10.5 s and 171,238 modules in a quarter-size monorepo.</li>
+        <li><strong>Restarts:</strong> Nothing survives the process, so every start resolves the whole graph again. With the flag on, a Mattermost dev server starts in 4,429 ms against 3,990 with it off.</li>
+      </ul>
+      <p>The eleven changes below take these on in order. Their order follows <a href="https://github.com/motiz88">@motiz88</a>'s analysis of where incremental resolution's costs grow at scale: make records cheap, make change handling cheap, stop resetting the graph, then persist.</p>
+    </div>
+  </section>
+
+  <section id="ladder">
+    <h2>Change by change</h2>
+    <div class="prose stack">
+      <p>The charts follow the stack from main with the flag on. Each row is a group of changes, measured at its last commit, and its bar runs from the previous point to this one, so the bar's length is that group's gain and its position is the running total. The dashed line is main with the flag off. Measurements of each of the eleven commits on their own are running, and will replace these groups.</p>
+    </div>
+    <div class="legend"><span><i style="background:var(--faster)"></i>Better than the previous point</span><span><i style="background:var(--slower)"></i>Worse</span><span><i style="background:var(--fg-3);opacity:0.55"></i>Within noise</span><span><i style="background:var(--fg-3);opacity:0.3"></i>Main's cost with the flag on</span><span><i class="dash"></i>Main, flag off</span></div>
+    <div style="display:grid;gap:10px"><h3>Building</h3><div class="ladder" id="ladder-build" role="img" aria-label="Warm one-shot build time, resolution time and retained heap of Mattermost iOS at each point in the stack, against main with the flag off"></div></div>
+    <div style="display:grid;gap:10px"><h3>Watching</h3><div class="ladder" id="ladder-watch" role="img" aria-label="Dev server start, saved-file latency and heap of Mattermost iOS in watch mode at each point in the stack"></div></div>
+    <p class="note prose">Mattermost iOS on Linux. Building: 10–12 interleaved rounds per point, in two batches (changes 1–3 in one, the rest in the other), each point placed at main-off's median plus its paired difference from main off. Watching: 6 rounds. Where two adjacent points ran in the same batch, the label is the median of their per-round differences and the tooltip gives its 95% CI. Otherwise it's the difference between the two points, marked as a real change only if their intervals against main off don't overlap. Watch mode wasn't measured after changes 1–3 alone.</p>
+    <details class="prose"><summary>Every figure in the charts, with confidence intervals</summary><div class="scroll" style="margin-top:12px"><table id="ladder-table"><thead></thead><tbody></tbody></table></div></details>
+  </section>
+
+  <section>
+    <h2>The flag's cost in a build: changes 1–3</h2>
+    <div class="prose stack">
+      <p>After changes 1–3, a warm one-shot Mattermost build with the flag on is within noise of main with the flag off: +13 ms (−33 to +41), against +453 ms for main with the flag on in the same batch. It retains 37.2 MB more than flag off instead of 78.9, and resolution is 18 ms faster than flag off. The rest of the stack adds nothing measurable to a build: changes 4–11 together are +39 ms (−27 to +112) and +0.4 MB.</p>
+      <p>Shared lookups (change 3) are the bulk of it. Resolutions repeat the same questions, so each distinct lookup is recorded once and every repeat adds a reference to it, which removes both the repeated TreeFS walks and the copies. Arrays instead of sets (change 2) drop a hash table per held record, and change 1 drops a second TreeFS walk per closest-<code>package.json</code> lookup.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Point</th><th>Build, Linux</th><th>Resolution, Linux</th><th>GC pauses, Linux</th><th>Retained, Linux</th><th>Build, Windows</th><th>Retained, Windows</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="7">Difference from main with the flag off: ms, or MB for retained heap</td></tr>
+        <tr><td class="sans">Main, flag on</td><td class="neg">+489 (+9.2%)<br><span class="mono" style="color:var(--fg-3)">+427 … +547</span></td><td class="neg">+350<br><span class="mono" style="color:var(--fg-3)">+291 … +382</span></td><td class="neg">+86<br><span class="mono" style="color:var(--fg-3)">+71 … +98</span></td><td class="neg">+79.0</td><td class="neg">+244 (+5.3%)<br><span class="mono" style="color:var(--fg-3)">+44 … +383</span></td><td class="neg">+70.1</td></tr>
+        <tr><td class="sans">After change 3</td><td>+13<br><span class="mono" style="color:var(--fg-3)">−33 … +41</span></td><td class="pos">−18<br><span class="mono" style="color:var(--fg-3)">−40 … −11</span></td><td class="neg">+27<br><span class="mono" style="color:var(--fg-3)">+18 … +34</span></td><td class="neg">+37.2</td><td class="neg">+139<br><span class="mono" style="color:var(--fg-3)">+95 … +264</span></td><td class="neg">+35.1</td></tr>
+        <tr><td class="sans">After change 8</td><td>+2<br><span class="mono" style="color:var(--fg-3)">−32 … +41</span></td><td>−19<br><span class="mono" style="color:var(--fg-3)">−32 … +14</span></td><td class="neg">+25<br><span class="mono" style="color:var(--fg-3)">+11 … +46</span></td><td class="neg">+37.3</td><td class="neg">+236<br><span class="mono" style="color:var(--fg-3)">+36 … +348</span></td><td class="neg">+35.2</td></tr>
+        <tr><td class="sans">After change 11</td><td>+21<br><span class="mono" style="color:var(--fg-3)">−25 … +103</span></td><td>−16<br><span class="mono" style="color:var(--fg-3)">−36 … +6</span></td><td class="neg">+34<br><span class="mono" style="color:var(--fg-3)">+23 … +49</span></td><td class="neg">+37.7</td><td class="neg">+189<br><span class="mono" style="color:var(--fg-3)">+110 … +295</span></td><td class="neg">+36.7</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note prose">Mattermost iOS, warm one-shot <code>runBuild</code>. Main off builds in 5,288 ms on Linux and 4,636 ms on Windows. "After change 3" is from a separate batch of 12 rounds, the rest from one batch of 10. GC pauses are main-thread minor GCs. On Windows, every variant's copy of the app serialises its bundle 50–70 ms slower than main's, which none of these changes touches, so Windows build differences under about 150 ms are partly that offset. Resolution, which the offset doesn't reach, falls from +215 ms on main to +45 ms (−22 to +93) after change 8, and against main with the flag on in the same batch, changes 1–3 build 157 ms faster (−207 to −96).</p>
+  </section>
+
+  <section>
+    <h2>Change handling: changes 4, 5, 7 and 8</h2>
+    <div class="prose stack">
+      <p>After change 8, a saved source file reaches the updated graph as fast as with the flag off: 121 ms from write to graph, against 122 ms off and 154 ms on main with the flag on (Linux, most of it the watcher's own delay). A <code>package.json</code> change in a field no resolution reads revisits nothing, where main revisits all 7,320 modules, with the flag on or off. A change in a field that is read, or a new symlink, revisits only the modules whose resolutions read or traversed it.</p>
+      <p>The saved file is change 4: an edit can only match records that read a file's content, and resolution reads few files, so an edit to anything else skips the scan. The <code>package.json</code> and symlink rows are changes 5, 7 and 8. The records already name the modules a manifest or symlink can affect, so the graph reset gives way to revisiting those, and field tracking (change 7) leaves out edits to fields nothing read. Change 6 keeps field tracking cheap: it merges each manifest's <code>mainFields</code> maps once, which cuts <code>package.json</code> field reads per Bluesky resolution pass from about 370,000 to 16,000, so change 7's <code>Proxy</code> traps 23 times fewer reads.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Event</th><th>Main, flag on</th><th>With changes 5 and 8</th><th>With changes 5–8</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="4">Update time in ms / modules revisited</td></tr>
+        <tr><td class="sans"><code>description</code> edited in a dependency's <code>package.json</code></td><td class="neg">1,166 / 7,320</td><td class="pos">32.3 / 33</td><td class="pos">0.0 / 0</td></tr>
+        <tr><td class="sans"><code>description</code> edited in the app's root <code>package.json</code></td><td class="neg">1,171 / 7,320</td><td class="pos">695 / 1,900</td><td class="pos">0.1 / 0</td></tr>
+        <tr><td class="sans">A dependency's <code>main</code> respelled (<code>x</code> to <code>./x</code>)</td><td class="neg">1,151 / 7,320</td><td class="pos">29.4 / 11</td><td class="pos">29.6 / 11</td></tr>
+        <tr><td class="sans">Directory symlink added under <code>node_modules</code></td><td class="neg">1,157 / 7,320</td><td class="pos">32.0 / 7</td><td class="pos">31.2 / 7</td></tr>
+        <tr><td class="sans">The same symlink removed</td><td class="neg">1,158 / 7,320</td><td class="pos">30.9 / 7</td><td class="pos">31.4 / 7</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note prose">Mattermost iOS in watch mode on Windows, 15 rounds, medians. These were measured with changes 5–8 applied directly to main, without changes 1–4. Main with the flag off resets the graph on all five events too. Change 8 also revisits entry points on any symlink change, which this measurement predates, so its symlink rows now revisit one more module, a transform cache hit. On Linux (6 rounds) main takes 1.5–1.6 s per event and the stack 0.1–80 ms.</p>
+  </section>
+
+  <section>
+    <h2>Restarts: changes 9–11</h2>
+    <div class="prose stack">
+      <p>With a declared resolver key, a restarted Mattermost dev server reaches its first bundle 858 ms (21.5%) sooner than main with the flag off on Linux, and 1,011 ms (27.9%) sooner on Windows. Against main with the flag on it's 1,327 and 1,225 ms sooner. The restored records cost 8.8 MB of heap over change 8, and leave a saved file's update time unchanged.</p>
+      <p>The saved state is the held resolutions and their records, written with the file map's cache and restored as-is. At startup the file map reports what changed while Metro was stopped, and those changes invalidate the restored records through the same index as a change event. The file map saves its cache only while watching, so a one-shot build saves nothing and gets nothing from change 11 on its own. Two flag-independent changes outside this stack let a one-shot build save the file map's cache, and make a warm one-shot build 22.6% faster on their own. With them and a declared key, this stack builds Mattermost 975 ms faster than the same changes with the flag off, and 41.1% faster than main with the flag off (5,258 to 3,105 ms).</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Point</th><th>Start, Linux</th><th>Δ</th><th>Start, Windows</th><th>Δ</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">Main, flag off</td><td>3,990</td><td></td><td>3,621</td><td></td></tr>
+        <tr><td class="sans">Main, flag on</td><td>4,429</td><td></td><td>3,792</td><td></td></tr>
+        <tr><td class="sans">After change 8</td><td>4,032</td><td class="pos">−398 vs main on<br><span class="mono" style="color:var(--fg-3)">−435 … −354</span></td><td>3,271</td><td class="pos">−521 vs main on<br><span class="mono" style="color:var(--fg-3)">−649 … −395</span></td></tr>
+        <tr><td class="sans">After change 11, keyed</td><td>3,128</td><td class="pos">−858 (−21.5%) vs main off<br><span class="mono" style="color:var(--fg-3)">−875 … −835</span></td><td>2,604</td><td class="pos">−1,011 (−27.9%) vs main off<br><span class="mono" style="color:var(--fg-3)">−1,238 … −973</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="note prose">Mattermost iOS in watch mode, start to first bundle in ms. Heap after start is in the Watching chart. 6 rounds, each run starting from the cache the previous run saved. Main off ran in its own batch with change 11, which measured the same in both (3,128 ms on Linux).</p>
+  </section>
+
+  <section>
+    <h2>At monorepo scale</h2>
+    <div class="prose stack">
+      <p>Changes 1–3 matter more as a repo grows. In a generated monorepo of 171,238 modules, the flag's cost to a graph build falls from +28.8% to +7.1%, and the heap it holds after the build from 521 MB over flag off to 331 MB. The other side is per-event cost: records of shared lookups scan slower than main's sets, so at 681,843 modules an add costs 642 ms against main's 386 ms. Change 4 takes edits from 594 ms to nothing.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Point</th><th>Graph build, 25%</th><th>Retained after idle, 25%</th><th>Edit, 100%</th><th>Add, 100%</th><th>Hot <code>package.json</code>, 25%</th></tr></thead>
+      <tbody>
+        <tr><td class="sans">Main, flag off</td><td>8,373 ms</td><td>239 MB</td><td>—</td><td>—</td><td></td></tr>
+        <tr><td class="sans">Main, flag on</td><td class="neg">10,782 ms (+28.8%)</td><td class="neg">760 MB</td><td class="neg">354 ms</td><td class="neg">386 ms</td><td class="neg">10.5 s / 171,238</td></tr>
+        <tr><td class="sans">After change 3</td><td class="neg">8,970 ms (+7.1%)</td><td class="neg">570 MB</td><td class="neg">594 ms</td><td class="neg">642 ms</td><td></td></tr>
+        <tr><td class="sans">After change 4 *</td><td></td><td></td><td class="pos">0.0 ms</td><td class="neg">612 ms</td><td></td></tr>
+        <tr><td class="sans">After change 8 *</td><td></td><td></td><td></td><td></td><td class="pos">0.9 ms / 0<br>4.6 s / 68,245</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note prose">Windows. Graph build and heap at 25% scale (171,238 modules, 300,706 held resolutions), 4 interleaved rounds, heap after idle. Events at 100% (681,843 modules, 1,202,986 held resolutions), 2 rounds of 5 events each, the median of each run's later events, timed as one change event through every listener. Main with the flag off has no records to scan: at 25% its edit and add take 0.5 and 0.1 ms. The hot <code>package.json</code> column is rebuild time / modules revisited, 3 rounds at 25%, for two edits to the package scope of 68,245 modules: adding a dependency (main's figure, and the first after change 8), then adding a <code>react-native</code> map, a field their resolutions read (the second). Main resets the graph for both. * Rows marked with an asterisk were measured on a variant that also shares TreeFS's path strings, a heap change that isn't part of this stack, so read them as close estimates for changes 4 and 8.</p>
+  </section>
+
+  <section id="correctness">
+    <h2>Correctness</h2>
+    <div class="prose stack">
+      <p>The stack passes every correctness check run on it. In seeded random edit sequences on Bluesky, Mattermost, a pnpm-style layout and a Haste project, the final commit never missed a module whose resolution changed and never served a stale result, including across restarts. It also invalidates less than main: 15% fewer edges over the same Bluesky sequence.</p>
+      <p>The check is a differential oracle. Two watch-mode <code>DependencyGraph</code>s run over one copy of an app: the stack under test with the flag on, and main with the flag off. A seeded sequence of mutations is applied to disk and delivered through a scripted watcher backend, so everything from the file map's batching onwards is Metro's own code. The mutations cover what changes resolutions: a platform or extension shadow beside a resolved file, a file beside a resolved <code>index</code>, a removed target, a nearer <code>node_modules</code>, edits to <code>main</code>, <code>react-native</code>, <code>browser</code> (string and map), <code>exports</code>, <code>imports</code>, <code>name</code> and an unread field, symlinks added, retargeted, removed and swapped with real directories, directories added and removed, and batches of several at once. After each step, every held dependency is resolved from scratch on the reference. A changed result whose module wasn't revisited fails the run as unsound, and a revisited module given its old result fails it as stale. Deliberately broken copies of main (records that ignore existence, content or symlinks, a memo that doesn't replay what it observed, an entry that keeps only its first module) each fail it.</p>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Run, at change 11</th><th>Mutations</th><th>Edges invalidated</th><th>Unsound</th><th>Stale</th><th class="l">Notes</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="6">Watching</td></tr>
+        <tr><td class="sans">Bluesky iOS</td><td>100</td><td>453,183</td><td class="pos">0</td><td class="pos">0</td><td class="l">Main invalidates 532,697 over the same sequence. 31,221 held edges, 206 checked steps.</td></tr>
+        <tr><td class="sans">pnpm-style <code>node_modules</code></td><td>100</td><td>130,314</td><td class="pos">0</td><td class="pos">0</td><td class="l">Virtual store, links added, removed and retargeted.</td></tr>
+        <tr><td class="sans">pnpm-style, directories swapped with symlinks</td><td>30</td><td>31,884</td><td class="pos">0</td><td class="pos">0</td><td class="l">The case change 8's beneath-a-symlink check exists for.</td></tr>
+        <tr><td class="sans">Haste, directories swapped with symlinks</td><td>30</td><td>167,493</td><td class="pos">0</td><td class="pos">0</td><td class="l"><code>@providesModule</code> names, Haste packages, collisions.</td></tr>
+        <tr><td class="sans">Bluesky iOS, custom resolver</td><td>100</td><td>374,310</td><td class="pos">0</td><td class="pos">0</td><td class="l">A <code>resolveRequest</code> that spreads and changes its <code>context</code> and delegates to <code>context.resolveRequest</code>, as Expo's does.</td></tr>
+        <tr class="group"><td colspan="6">Restarting after every mutation</td></tr>
+        <tr><td class="sans">Bluesky iOS</td><td>40</td><td>65,995</td><td class="pos">0</td><td class="pos">0</td><td class="l">The first pass after a restart called the resolver 5–9,700 times for 31,221 edges.</td></tr>
+        <tr><td class="sans">Mattermost iOS</td><td>40</td><td>134,718</td><td class="pos">0</td><td class="pos">0</td><td class="l">74–13,326 resolver calls for 41,011 edges after a restart.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note prose">Seed 1. "Unsound": a result changed and its module wasn't revisited. "Stale": revisited, but given the old result. In restart mode the bundler is stopped before each mutation and started again from its saved cache. Bluesky's run also reports 48 cases of a gap main has too: a resolved file replaced by a dangling symlink, then by a file again, leaves its importers' failures unretried. The watching runs pass with <code>@expo/metro-file-map</code> in place of Metro's file map, at change 8 and change 11.</p>
+    <div class="prose stack">
+      <p>Metro's own suites (<code>metro</code>, <code>metro-resolver</code> and <code>metro-file-map</code>) pass at every commit, with Flow and lint clean, and pass on Windows 11 at changes 8 and 11 with the same results as main. Changes 5, 7, 8 and 11 add tests that were checked to fail without their source change.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Before landing</h2>
+    <ul class="tight prose">
+      <li><strong>Land the stack in order.</strong> Change 10 stands alone and can go first: it closes a window on main, with the flag on or off, where a delta applied to the file system can be paired with plugin state from before it.</li>
+      <li><strong>Keep change 1's fallback.</strong> <code>@expo/metro-file-map</code>'s TreeFS returns no <code>canonicalPath</code>, so the fallback is what records the closest manifest there. With it removed, the oracle under Expo's file map misses 172 resolutions on <code>package.json</code> edits. Having the fork return <code>canonicalPath</code> also saves it a lookup.</li>
+      <li><strong>Index adds and removes before turning the flag on by default for large monorepos,</strong> and release the lookup memo when idle. Both are built and measured on top of this stack, with a heap cost each.</li>
+      <li><strong>Teach Expo's resolver chain and file map fork to persist,</strong> with a <code>getCacheKey()</code> on each resolver function and the plugin in its file map, or Expo projects get changes 1–8 but not 11.</li>
+    </ul>
+  </section>
+
+  <section id="method">
+    <h2>Method</h2>
+    <div class="prose stack">
+      <p><strong>Commits.</strong> Each change is one commit, and each point measured is a variant: main, then main plus changes 1 to <em>n</em>. This revision has points after changes 3, 8 and 11, and the <code>package.json</code> and symlink figures come from changes 5–8 applied directly to main. "Main" is react/metro main at <span class="mono">96f3023</span>. Every later point also has a fix, due to land first, for context lookups called with extra arguments. With the flag on it runs the same code as main, and with the flag off it wraps each lookup as the flag does. Every variant is transpiled from its checkout as Metro's build script does, and copied over the same app install, so all variants see identical trees and share one warm transform cache.</p>
+      <p><strong>Apps.</strong> Mattermost iOS (<a href="https://github.com/mattermost/mattermost-mobile">mattermost/mattermost-mobile</a>) with its own <code>metro.config.js</code>, which has a custom <code>resolveRequest</code>: 7,320 modules, 38,326 <code>resolveDependency</code> calls per build and a 59 MB development bundle. For change 11 to save anything, the harness gives that resolver a <code>getCacheKey()</code>. Bluesky iOS (<a href="https://github.com/bluesky-social/social-app">bluesky-social/social-app</a>) with React Native's default config plus Expo's resolver settings and no custom resolver: 6,532 modules. Mattermost's <code>resolver.blockList</code> patterns start with <code>.*</code>, which costs V8 time quadratic in path length on every crawled path, seconds per build, so every variant drops the leading <code>.*</code>, which matches the same paths.</p>
+      <p><strong>Builds.</strong> One fresh Node process per run: load the app's config, then <code>Metro.runBuild</code> (development, iOS, not minified) with a warm transform cache, a warm file map cache, the node crawler (Watchman off) and one worker. "Build" is config load to bundle written. "Resolution" sums the time inside every <code>DependencyGraph.resolveDependency</code> call. "Retained heap" is <code>heapUsed</code> after two forced GCs at the end of the build, with the graph alive. Every run must produce the same bundle, and runs with a transform cache miss are excluded. Each batch ran 10–12 rounds after a warm-up.</p>
+      <p><strong>Watching.</strong> One process per run holds an <code>IncrementalBundler</code> with watch mode on, as the dev server does. "Dev server start" is the initial build, and each run starts from the file map cache the previous run saved, as a restarted dev server does. Then, for each scenario, a file is replaced by rename, the run waits for the file map's change event and calls <code>updateGraph</code>, as an HMR or bundle request does next. Each scenario is applied and reverted once untimed, then timed 2–5 times, and the run reports the median. The edits are the same in every run, so a timed update transforms nothing and measures only resolution and graph work. The saved file is a source module with one importer, given a comment. Batches ran 6 rounds, or 15 for the <code>package.json</code> and symlink events.</p>
+      <p><strong>Statistics.</strong> Cells run once per round, with the order rotated each round and alternated with its reverse. A difference is the median of per-round paired differences, with a bootstrap 95% confidence interval (10,000 resamples of rounds). Where two points ran in the same batch, they're compared by their own paired differences, so the interval comes from the same rounds as the medians.</p>
+      <p><strong>Machines.</strong> Linux is a 2014 Mac mini (Intel Core i5-4278U, 2 cores and 4 threads, 8 GB) on Linux Mint 22.3. Windows is a mini PC with an AMD Ryzen 7 7730U (8 cores, 16 threads) on Windows 11 Pro. Both run Node 24.21.0, and each ran one benchmark at a time.</p>
+      <p><strong>Monorepo.</strong> A generated JavaScript monorepo: four apps, workspace packages linked Yarn-style and some pnpm-style, third-party packages with <code>exports</code>, <code>browser</code> and <code>react-native</code> fields, nested duplicate versions and a pnpm-style store. It's generated at fractions of its full size, 681,843 modules. Builds have no real transform, so absolute heap is resolution and graph structure only. Each run is a fresh process that builds a watch-mode graph, then applies change events one at a time.</p>
+    </div>
+  </section>
+
+  <section id="appendix" class="appendix">
+    <h2>Appendix: how each change works</h2>
+    <div class="prose stack">
+      <p>Each change is one commit on react/metro main, in this order, each reviewable on its own. Changes 2–8 and 11 act only with the flag on, except where noted.</p>
+
+      <h3 id="c1"><span class="n">1</span>Reuse the canonical path TreeFS already found</h3>
+      <p>Finding a module's closest <code>package.json</code> calls <code>TreeFS.hierarchicalLookup</code>, which walks up from the module's directory and returns the manifest's absolute path. With the flag on, <code>DependencyGraph</code> then looked that path up again, from the root, only to learn its canonical (symlink-free) path, so that it could record the manifest's content as observed. <code>hierarchicalLookup</code> has already resolved every symlink on its way up, so it now returns <code>canonicalPath</code> alongside <code>absolutePath</code>, and the second lookup is gone. The record is unchanged.</p>
+      <p>A file system that doesn't return <code>canonicalPath</code>, such as <code>@expo/metro-file-map</code>'s TreeFS, still gets the second lookup. That fallback matters: from change 5 onwards, the recorded manifest is what revisits a module when the manifest changes.</p>
+
+      <h3 id="c2"><span class="n">2</span>Keep observations as arrays owned by the cache</h3>
+      <p>Each resolution came back from <code>ModuleResolver</code> with <code>unstable_observations</code>, a record of three <code>Set</code>s, and <code>ResolutionCache</code> held that record for as long as it held the resolution. A <code>Set</code> suits recording, since it removes duplicates as they arrive, but a held record is only ever iterated, when a change event is matched against it. So it paid for a hash table nobody queried.</p>
+      <p>Now the cache owns the record. It creates one, passes it to <code>ModuleResolver.resolveDependency</code> to record into, and then keeps it in <code>ObservationIndex</code> as plain arrays. An entry's modules are a single string until there are two. Resolutions no longer carry their observations, so <code>DependencyGraph.resolveDependency</code> returns the same thing with the flag on or off.</p>
+
+      <h3 id="c3"><span class="n">3</span>Share each lookup's observations within an epoch</h3>
+      <p>Resolutions repeat the same file system questions. On Bluesky iOS, the closest-package lookup for a directory repeats about 35 times per pass, and a candidate path about 3.5 times. Each repeat walked TreeFS again and copied the same paths into another record.</p>
+      <p>The module resolver now remembers the answers to <code>fileSystemLookup</code>, <code>getPackage</code> and <code>getPackageForModule</code> by path. The first call for a path records into a fresh collector, and its answer is kept with what it observed, as one shared object. Every later call, from any resolution, adds that same object to its caller's record. A lookup that observed a single path's existence, the common case (84% of distinct lookups in one benchmark), is stored as that path string. A record becomes a list of shared lookups plus Haste names, and the index matches changes against the lookups.</p>
+      <p>This is sound because the module resolver is created again on every change event. A remembered answer lives exactly as long as no change has happened, which is also as long as held resolutions are served. A remembered lookup adds everything its first call observed, so a record is the same whether its lookups were made or remembered. A lookup that throws isn't remembered. With the flag off, nothing records, so each lookup passes straight through the memo's wrapper and resolves as before.</p>
+      <p>Recording now costs in proportion to distinct lookups rather than to every lookup, and records share their contents instead of each holding copies.</p>
+
+      <h3 id="c4"><span class="n">4</span>Skip the scan for edits whose content nothing read</h3>
+      <p>The commonest change event in a dev server is a saved source file: one modified file, nothing added or removed. <code>ObservationIndex</code> still scanned every held record for it, so each save cost time in proportion to everything held.</p>
+      <p>A batch that adds and removes nothing, and changes no Haste name, can only match a record's content observations, since no path's existence changed. Resolution reads the content of very few files: manifests, and symlinks it follows. So the index keeps the set of every path any record observed the content of, and returns without scanning when no modified path is in it. The set only grows. A path left in it after its records are gone only costs a scan. Additions and removals still scan.</p>
+
+      <h3 id="c5"><span class="n">5</span>Stop resetting the graph on a package.json change</h3>
+      <p>With package exports on, the default, <code>DeltaCalculator</code> resets the graph on any <code>package.json</code> change: it revisits every module, because nothing could say which resolutions depended on the manifest. With the flag on, every manifest read through <code>getPackage</code> or <code>getPackageForModule</code> is already recorded as content, so the resolution cache can name exactly the modules whose resolutions read it. With the flag on, the reset is skipped and only those modules are revisited. If the cache can't say what an event invalidates, the reset applies as before.</p>
+      <p>A custom <code>resolveRequest</code> that reads a <code>package.json</code> other than through its <code>context</code> is no longer refreshed when that manifest changes. The docs say so.</p>
+
+      <h3 id="c6"><span class="n">6</span>Merge mainFields replacement maps once per manifest</h3>
+      <p><code>matchSubpathFromMainFields</code> merged a manifest's object-valued main fields (<code>browser</code>-style replacement maps) every time it was called, and resolution calls it for each file candidate against the same manifest. That's about 7 times per resolution on Bluesky iOS, reading each of the three main fields each time: 355,000 of the 370,000 <code>package.json</code> field reads in a pass.</p>
+      <p>The merged map, or its absence, is now memoised per manifest object in a <code>WeakMap</code>, for the main fields it was merged for, as <code>exports</code> values already are. <code>PackageCache</code> gives out the same object until the file changes, and resolution never mutates it. This applies with the flag on or off. It's here because change 7 makes every field read cost a <code>Proxy</code> trap, and this cuts the reads in a Bluesky pass from about 370,000 to 16,000 first.</p>
+
+      <h3 id="c7"><span class="n">7</span>Ignore package.json changes in fields no resolution read</h3>
+      <p>Every resolution observes the content of the <code>package.json</code> closest to its origin, and usually its target's too. So after change 5, editing a widely read manifest, such as the app's own <code>version</code> or <code>scripts</code>, still invalidates a large share of the held resolutions, although none of them can resolve differently.</p>
+      <p>With the flag on, <code>PackageCache</code> now gives out each parsed manifest wrapped in a <code>Proxy</code> that records which fields are read, across all manifests together. Reading an absent field counts, and so do <code>in</code> and own-property tests, since a field that appears can change a result. Listing a manifest's fields, e.g. to copy it, counts as reading all of them. When a manifest changes, <code>PackageCache</code> reads it again. If the new version agrees with the cached one in every field ever read (compared as JSON, since key order matters in <code>exports</code>), the change is reported as unseen and invalidates nothing.</p>
+      <p>This is sound for any resolver that reads manifests through its <code>context</code>, custom resolvers included: a result can depend on a manifest only through the fields read, and the set of fields read only grows. Metro's own resolver reads <code>name</code>, <code>exports</code>, <code>imports</code> and the main fields in use, so an edit to <code>version</code>, <code>scripts</code>, <code>dependencies</code> or <code>description</code> now costs nothing.</p>
+
+      <h3 id="c8"><span class="n">8</span>Stop resetting the graph on a symlink change</h3>
+      <p><code>DeltaCalculator</code> also reset the graph when any symlink was added, removed or changed. TreeFS already records each symlink a lookup traverses, so the resolution cache can name the resolutions that went through it. With the flag on, the reset is now skipped for symlinks too, and three cases the records don't name are handled explicitly:</p>
+      <ul class="tight">
+        <li><strong>A symlink that replaces a real directory,</strong> e.g. <code>yarn link</code> over an installed package, can give a path recorded as missing beneath that directory something to find, and the change event names only the symlink. So an added or modified symlink also invalidates every resolution that recorded any path beneath it. The check walks each recorded path's separators against the lengths of the event's symlinks, so its cost doesn't grow with the number of symlinks in one event, as in a <code>pnpm install</code>.</li>
+        <li><strong><code>require.context</code></strong> isn't tracked by incremental resolution, and it lists files through symlinks, so a symlink change still revisits every <code>require.context</code> module.</li>
+        <li><strong>Entry points</strong> aren't resolved, and their paths may pass through a symlink, so a symlink change revisits them too. An unchanged entry point is a transform cache hit.</li>
+      </ul>
+
+      <h3 id="c9"><span class="n">9</span>Let a file map plugin ask for its state to be saved</h3>
+      <p>A file map plugin's state is saved with the file map, but the cache manager learned that a save was due only from file changes and lazily computed file data, such as SHA-1s. A plugin whose state changes for other reasons couldn't say so. <code>FileMapPlugin.initialize</code> now receives an optional <code>notifyStateChanged()</code>. Calling it marks the state unsaved and, with auto-save, schedules a save. A call costs an event emit and a debounce timer refresh, 26–60 ns on a Mac.</p>
+
+      <h3 id="c10"><span class="n">10</span>Change the file system and plugins together when applying a delta</h3>
+      <p>Applying a file delta removed the delta's removed files from the file system, awaited the processing of its changed files, and only then added those and updated the plugins. A snapshot taken during the await, by auto-save or by <code>end()</code> flushing the cache on shutdown, paired a file system without the removed files with plugin state that still had them. <code>MockPlugin</code>, for example, kept a removed mock, and the next start restored it again, on every start until the cache was reset.</p>
+      <p>The removals now happen after the await, just before the additions, so the file system and plugins change with no await in between. It's a fix on its own, and change 11 depends on it: a saved resolution must never be paired with a file system it wasn't resolved against.</p>
+
+      <h3 id="c11"><span class="n">11</span>Save held resolutions with the file map, and restore them on restart</h3>
+      <p>Held resolutions lived only as long as the process, so every start resolved the whole graph again. Each held resolution already records what it observed, which is exactly what the next process needs to decide whether it still holds.</p>
+      <p><code>ResolutionCache</code> becomes a file map plugin. Its state, a key plus every held entry with its resolution and record, is saved in the file map's cache next to the file system it was resolved against, and restored with it as-is. One <code>v8.serialize</code> call keeps the sharing from change 3, so each shared lookup is written once. On startup, the file map reports to its plugins the changes it found since the save. The cache removes the resolutions those changes may invalidate, through the same index as a change event, before any module asks for one. Startup changes don't say which files are symlinks or which Haste names changed, so each added or modified file counts as a possible symlink, and every Haste name as changed. While watching, each new resolution calls <code>notifyStateChanged()</code> (change 9), so auto-save keeps the state current.</p>
+      <p>Where the file system isn't the only input, the restore has to be told:</p>
+      <ul class="tight">
+        <li><strong>The key</strong> covers Metro's version and where its runtime packages are, <code>projectRoot</code> (resolutions hold absolute paths), <code>cacheVersion</code> and the resolver config. State saved under another key isn't restored.</li>
+        <li><strong>A custom <code>resolveRequest</code></strong> can read anything, so a resolver config holding a function is keyed only if each function declares a <code>getCacheKey()</code>, as transformers do. Declaring one says the function reads the file system only through its <code>context</code>, and that the key changes with anything else that can change its resolutions. Without one, nothing is saved, and every start resolves everything, as on main.</li>
+        <li><strong>Field reads</strong> from change 7 are saved and added back on restore, since a restored resolution read its manifest's fields in an earlier process.</li>
+        <li><strong>A manifest read after the restore</strong> may be a version written after the save whose change event hasn't arrived. Until one change event has applied to it, any change to it is seen in full, as without field tracking.</li>
+        <li><strong>Content needs a stat.</strong> A file map started from its cache sees a regular file as changed only if it was stat'd, so reading a <code>package.json</code> for resolution now records its stats first.</li>
+        <li><strong>Failed resolutions</strong> aren't held, so they aren't saved, and each is resolved again on the next start.</li>
+      </ul>
+      <p>A file map that doesn't support <code>notifyStateChanged</code> or lazy file data, or a replaced <code>createFileMap</code> such as Expo's, saves and restores nothing.</p>
+    </div>
+  </section>
+</main>
+<div class="tip" id="tip" hidden></div>
+
+<script>
+const DATA = /*DATA*/{"steps":[{"n":0,"title":"Main, flag on"},{"n":"1–3","title":"Cheaper records: shared lookups, arrays, one canonical path"},{"n":"4–8","title":"Cheaper change handling: no scan for edits, no package.json or symlink reset"},{"n":"9–11","title":"Persistence: save held resolutions, restore them on restart"}],"charts":{"build":[{"label":"Build","sub":"ms, warm one-shot","unit":"ms","dp":0,"off":5288,"vals":[5777,5301,5290,5309],"inc":[null,[-476,null,null,true],[-11,null,null,false],[39,-27,112]],"vsOff":[[489,427,547],[13,-33,41],[2,-32,41],[21,-25,103]],"total":[-443,-498,-433],"zero":false},{"label":"Resolution","sub":"ms, inside the build","unit":"ms","dp":0,"off":1367,"vals":[1717,1349,1348,1351],"inc":[null,[-368,null,null,true],[-1,null,null,false],[3,-27,32]],"vsOff":[[350,291,382],[-18,-40,-11],[-19,-32,14],[-16,-36,6]],"total":[-341,-401,-287],"zero":false},{"label":"Retained heap","sub":"MB, after the build","unit":"MB","dp":1,"off":498.6,"vals":[577.6,535.8,535.9,536.3],"inc":[null,[-41.8,null,null,true],[0.1,null,null,false],[0.4,0.3,0.5]],"vsOff":[[79.0,78.9,79.1],[37.2,37.1,37.2],[37.3,37.2,37.4],[37.7,37.6,37.7]],"total":[-41.3,-41.4,-41.2],"zero":false}],"watch":[{"label":"Dev server start","sub":"ms, restarting","unit":"ms","dp":0,"off":3990,"vals":[4429,null,4032,3128],"inc":[null,null,[-398,-435,-354],[-918,-978,-879]],"vsOff":[null,null,null,[-858,-875,-835]],"total":[-1327,-1368,-1268],"zero":false,"extra":[null,null,null,"Restores held resolutions; Mattermost's resolver declares a key"]},{"label":"Saved file","sub":"ms, write to updated graph","unit":"ms","dp":0,"off":121.7,"vals":[153.9,null,121.4,121.75],"inc":[null,null,[-32,-35,-28],[0,-1,1]],"vsOff":[null,null,null,[-0.3,-1.1,0.8]],"total":[-32,-34,-28],"zero":false,"extra":["Includes the watcher's own delay of about 120 ms",null,null,null]},{"label":"Heap after start","sub":"MB, watch mode","unit":"MB","dp":1,"off":204.6,"vals":[291.1,null,238.0,246.8],"inc":[null,null,[-53.1,-53.2,-53.1],[8.8,8.8,8.8]],"vsOff":[null,null,null,[42.2,null,null,true]],"total":[-44.3,-44.4,-44.3],"zero":false}]}}/*END*/;
+const NS = 'http://www.w3.org/2000/svg';
+const W = 100;
+const tip = document.getElementById('tip');
+const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
+const MINUS = '−';
+const num = (v, dp) => { const s = Math.abs(v).toLocaleString('en-GB', {minimumFractionDigits: dp, maximumFractionDigits: dp}); return (v < 0 ? MINUS : '') + s; };
+const signed = (v, dp) => (v > 0 ? '+' : '') + num(v, dp);
+const sig = d => d != null && (d[3] != null ? d[3] : d[1] != null && (d[1] > 0 || d[2] < 0));
+const ciText = (d, dp) => d && d[1] != null ? ` (${num(d[1], dp)} … ${num(d[2], dp)})` : '';
+const prevOf = (c, i) => { for (let j = i - 1; j >= 0; j--) if (c.vals[j] != null) return j; return -1; };
+const cls = d => !sig(d) ? 'n' : d[0] < 0 ? 'f' : 's';
+const niceStep = span => { const raw = span / 3; const p = Math.pow(10, Math.floor(Math.log10(raw))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p; return 10 * p; };
+
+function showTip(e, html) {
+  tip.hidden = false;
+  tip.innerHTML = html;
+  tip.style.left = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = (e.clientY + 14) + 'px';
+}
+
+function ladder(id, cols) {
+  const root = document.getElementById(id);
+  root.style.setProperty('--cols', cols.length);
+  const steps = DATA.steps;
+  const scales = cols.map(c => {
+    const all = [c.off, ...c.vals.filter(v => v != null)];
+    let lo = c.zero ? 0 : Math.min(...all), hi = Math.max(...all);
+    const pad = (hi - lo) * 0.06 || 1;
+    if (!c.zero) lo -= pad;
+    hi += pad;
+    const step = niceStep(hi - lo);
+    const ticks = [];
+    for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t);
+    return {lo, hi, ticks, x: v => ((v - lo) / (hi - lo)) * W};
+  });
+
+  const head = document.createElement('div');
+  head.className = 'ladder-head';
+  head.appendChild(document.createElement('span'));
+  cols.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<div class="col">${c.label}<small>${c.sub}</small></div>`;
+    const ax = document.createElement('div');
+    ax.className = 'cell';
+    const axis = document.createElement('div');
+    axis.className = 'axis';
+    scales[i].ticks.forEach((t, j, all) => {
+      const s = document.createElement('span');
+      if (j > 0 && j < all.length - 1) s.className = 'mid';
+      s.textContent = num(t, 0);
+      s.style.left = scales[i].x(t) + '%';
+      axis.appendChild(s);
+    });
+    ax.appendChild(axis);
+    ax.appendChild(document.createElement('span'));
+    d.appendChild(ax);
+    head.appendChild(d);
+  });
+  root.appendChild(head);
+
+  const rows = steps.map((s, i) => ({i, s})).concat([{i: -1, s: {title: 'All eleven, against main with the flag on'}}]);
+  for (const {i, s} of rows) {
+    const row = document.createElement('div');
+    row.className = 'ladder-row' + (i === 0 ? ' base' : i === -1 ? ' total' : '');
+    const lbl = document.createElement('div');
+    lbl.className = 'lbl';
+    lbl.innerHTML = (i > 0 ? `<b>${s.n}</b>` : '') + s.title;
+    row.appendChild(lbl);
+    cols.forEach((c, k) => {
+      const sc = scales[k];
+      const svg = el('svg', {viewBox: `0 0 ${W} 24`, preserveAspectRatio: 'none'});
+      for (const t of sc.ticks) el('line', {x1: sc.x(t), x2: sc.x(t), y1: 0, y2: 24, class: 'tick', 'vector-effect': 'non-scaling-stroke'}, svg);
+      el('line', {x1: sc.x(c.off), x2: sc.x(c.off), y1: 0, y2: 24, class: 'off', 'vector-effect': 'non-scaling-stroke'}, svg);
+      const last = c.vals.length - 1;
+      const u = ' ' + c.unit;
+      let label = '\u2014', kind = 'n', d = null, html;
+      if (i >= 0 && c.vals[i] == null) {
+        html = `<b>${s.n}. ${s.title}</b><br>${c.label}: not measured at this point`;
+      } else {
+        let from, to;
+        const p = i > 0 ? prevOf(c, i) : -1;
+        if (i === 0) { from = c.off; to = c.vals[0]; kind = '0'; label = num(c.vals[0], c.dp); }
+        else if (i === -1) { from = c.vals[0]; to = c.vals[last]; d = c.total; kind = cls(d); label = signed(d[0], c.dp); }
+        else { from = c.vals[p]; to = c.vals[i]; d = c.inc[i]; kind = cls(d); label = signed(d[0], c.dp); }
+        const a = sc.x(Math.min(from, to)), b = sc.x(Math.max(from, to));
+        el('rect', {x: a, y: 7, width: Math.max(b - a, 0.6), height: 10, rx: 0.8, class: 'bar-' + kind}, svg);
+        if (i !== 0) el('line', {x1: sc.x(to), x2: sc.x(to), y1: 4, y2: 20, class: 'mark', 'vector-effect': 'non-scaling-stroke'}, svg);
+        const at = i === -1 ? last : i;
+        html = `<b>${i === -1 ? s.title : i === 0 ? 'Main, flag on' : s.n + '. ' + s.title}</b><br>${c.label}: ${num(c.vals[at], c.dp)}${u}`;
+        if (i > 0) html += `<br>vs ${p === 0 ? 'main, flag on' : DATA.steps[p].n}: ${signed(d[0], c.dp)}${u}${ciText(d, c.dp)}`;
+        if (i === -1) html += `<br>vs main, flag on: ${signed(d[0], c.dp)}${u}${ciText(d, c.dp)}`;
+        const vo = c.vsOff[at];
+        if (vo) html += `<br>vs main, flag off: ${signed(vo[0], c.dp)}${u}${ciText(vo, c.dp)}`;
+        if (c.extra && c.extra[at]) html += `<br>${c.extra[at]}`;
+      }
+      const hit = el('rect', {x: 0, y: 0, width: W, height: 24, class: 'hit'}, svg);
+      hit.addEventListener('mousemove', e => showTip(e, html));
+      hit.addEventListener('mouseleave', () => { tip.hidden = true; });
+      svg.setAttribute('aria-label', `${c.label}: ${label}${u}`);
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.appendChild(svg);
+      const val = document.createElement('span');
+      val.className = 'val' + (kind === 'f' ? ' pos' : kind === 's' ? ' neg' : '');
+      val.textContent = label;
+      cell.appendChild(val);
+      row.appendChild(cell);
+    });
+    root.appendChild(row);
+  }
+}
+
+ladder('ladder-build', DATA.charts.build);
+ladder('ladder-watch', DATA.charts.watch);
+
+// Full table.
+(function table() {
+  const t = document.getElementById('ladder-table');
+  const cols = DATA.charts.build.concat(DATA.charts.watch);
+  t.tHead.innerHTML = '<tr><th class="l">Point in the stack</th>' + cols.map(c => `<th>${c.label} (${c.unit})</th>`).join('') + '</tr>';
+  const ci = d => d && d[1] != null ? `<br><span class="mono" style="color:var(--fg-3)">${num(d[1], 1)} … ${num(d[2], 1)}</span>` : '';
+  const tone = d => cls(d) === 'f' ? 'pos' : cls(d) === 's' ? 'neg' : '';
+  const cell = (c, i) => {
+    if (i === 'off') return `<td>${num(c.off, c.dp)}</td>`;
+    if (c.vals[i] == null) return '<td>\u2014</td>';
+    const vo = c.vsOff[i];
+    return `<td class="${i === 0 ? 'neg' : tone(vo)}">${num(c.vals[i], c.dp)}${vo ? '<br>' + signed(vo[0], c.dp) + ci(vo) : ''}</td>`;
+  };
+  let html = `<tr><td class="sans">Main, flag off</td>${cols.map(c => cell(c, 'off')).join('')}</tr>`;
+  DATA.steps.forEach((s, i) => { html += `<tr><td class="sans">${i ? s.n + '. ' + s.title : 'Main, flag on'}</td>${cols.map(c => cell(c, i)).join('')}</tr>`; });
+  html += `<tr class="group"><td colspan="${cols.length + 1}">All eleven against main, flag on</td></tr>`;
+  html += `<tr><td class="sans">Difference</td>${cols.map(c => `<td class="${tone(c.total)}">${signed(c.total[0], c.dp)}${ci(c.total)}</td>`).join('')}</tr>`;
+  t.tBodies[0].innerHTML = html;
+})();
+</script>
+</body>
+</html>
