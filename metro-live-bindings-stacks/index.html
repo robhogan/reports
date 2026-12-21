@@ -20,40 +20,40 @@ td.na { color: var(--fg-3); }
     <h1>Metro's live bindings against today's module stacks</h1>
     <p class="lede">What Metro's experimental live ES module bindings cost and save against the module setups apps ship today (Meta's, Expo's on native and web, and React Native's), with and without Hermes's <code>CallRequire</code>, measured on Bluesky and RNTester in Hermes V1, V8 and JavaScriptCore.</p>
     <div class="meta">
-      <span>Metro at the tip of the live bindings stack, <a href="https://github.com/react/metro/pull/2481">react/metro#2481</a> <span class="mono">7b7fa7d</span></span><span>Bluesky 1.137.0 (Expo SDK 58, React Native 0.88.0)</span><span>RNTester, React Native 0.88.2</span><span>Hermes V1 <span class="mono">d412d3b</span> (260318099.0.4), release, no JIT</span><span>Node 24.21.0 (V8 13.6), macOS 27.0.1, Apple M4 Pro</span><span>Measured 2026-12-21</span><span><a href="#revisions">Published 2026-12-21</a></span>
+      <span>Metro at the tip of the live bindings stack, <a href="https://github.com/react/metro/pull/2499">react/metro#2499</a> <span class="mono">3a168a3</span></span><span>Bluesky 1.137.0 (Expo SDK 58, React Native 0.88.0)</span><span>RNTester, React Native 0.88.2</span><span>Hermes V1 <span class="mono">d412d3b</span> (260318099.0.4), release, no JIT</span><span>Node 24.21.0 (V8 13.6), macOS 27.0.1, Apple M4 Pro</span><span>Measured 2026-12-21</span><span><a href="#revisions">Revision 2, 2026-12-21</a></span>
     </div>
   </header>
 
   <section>
     <h2>Summary</h2>
     <div class="verdict">
-      <div><span class="k">Against Meta's stack</span><span class="v">−1.4 to +0.6%</span><span class="d">Hermes startup instructions with inline requires, live on against live off, with and without <code>CallRequire</code>, in Bluesky and RNTester. Fewer modules run in both.</span></div>
-      <div><span class="k">Against Expo's stack</span><span class="v pos">−8.1%</span><span class="d">Startup instructions without inline requires, against Expo's own live transform, in Bluesky. Bytecode is 4.3% smaller and peak footprint 4.2 MB lower.</span></div>
-      <div><span class="k">Against React Native's</span><span class="v pos">−31.6 to −41.2%</span><span class="d">Startup instructions against Babel's CommonJS transform, both with inline requires, in Bluesky and RNTester. Bytecode is 2.1–8.7% smaller.</span></div>
-      <div><span class="k">Bytecode against live off</span><span class="v">−0.4 to +1.6%</span><span class="d">Hermes bytecode against Metro's snapshot transform: 0.4% smaller in Bluesky, 1.0–1.6% larger in RNTester, which has few barrels and many JSX calls.</span></div>
+      <div><span class="k">Against Meta's stack</span><span class="v">−1.6 to +0.6%</span><span class="d">Hermes startup instructions with inline requires, live on against live off, with and without <code>CallRequire</code>, in Bluesky and RNTester. Fewer modules run in both.</span></div>
+      <div><span class="k">Against Expo's stack</span><span class="v pos">−7.6%</span><span class="d">Startup instructions without inline requires, against Expo's own live transform, in Bluesky. Bytecode is 4.5% smaller and peak footprint 4.3 MB lower.</span></div>
+      <div><span class="k">Against React Native's</span><span class="v pos">−31.6 to −41.0%</span><span class="d">Startup instructions against Babel's CommonJS transform, both with inline requires, in Bluesky and RNTester. Bytecode is 2.3–9.7% smaller.</span></div>
+      <div><span class="k">Bytecode against live off</span><span class="v">−0.6 to +0.4%</span><span class="d">Hermes bytecode against Metro's snapshot transform: 0.6% smaller in Bluesky. In RNTester, which has few barrels, 0.4% larger without <code>CallRequire</code> and 0.15% smaller with it.</span></div>
     </div>
     <div class="prose stack">
-      <p>Metro's live bindings do less startup work than every module transform that apps ship today, and come within 1.5% of Meta's snapshot semantics. The comparison that decides an experiment at Meta is live against snapshot with inline requires. In Bluesky, startup instructions move by −0.4% without <code>CallRequire</code> (within noise) and +0.6% with it, and peak footprint is 0.9 MB lower. In RNTester, live is 0.9–1.4% less work. The shape of the app decides bytecode size: live is 0.4% smaller in Bluesky, which has thousands of re-exports, and 1.0–1.6% larger in RNTester, where each JSX call reads the JSX runtime's export instead of a local copy.</p>
-      <p>The cost of liveness is paid per read, and only in Hermes's interpreter and in JIT-less engines. Without inline requires, a live import costs one property load per read (25 Hermes instructions), and an export that its module reassigns costs a getter call (about 440). Bluesky has 53 such exports. With inline requires, every import read already pays a <code>require()</code> call of 550–610 instructions, live or not, and <code>CallRequire</code> cuts that to 49. It doesn't yet reach namespace imports, which is the largest remaining gap.</p>
-      <p>This revision covers Bluesky and RNTester in VM harnesses. Device cold starts, browser startup, retained memory and a third app, T3 Code, follow in later revisions.</p>
+      <p>Metro's live bindings do less startup work than every module transform that apps ship today, and at most 0.6% more than Meta's snapshot transform. The comparison that decides an experiment at Meta is live against snapshot with inline requires. In Bluesky, startup instructions move by −0.35% without <code>CallRequire</code> and +0.6% with it, and peak footprint is 0.9 MB lower. In RNTester, live is 0.9–1.6% less work. Bytecode is 0.6% smaller in Bluesky, which has thousands of re-exports, and within 0.4% of snapshot in RNTester, which has few. Live mode copies React's JSX runtime exports once per module, as snapshot mode does, which saves 1.1% of RNTester's bytecode.</p>
+      <p>The cost of liveness is paid per read, and only in Hermes's interpreter and in JIT-less engines. Without inline requires, a live import costs one property load per read (25 Hermes instructions), and an export that its module reassigns costs a getter call (about 440). Bluesky has 53 such exports. Every export of <code>react-native</code> is a getter in its CommonJS index, so each live read of one calls the getter, where snapshot mode copies the value once. With inline requires, every import read already pays a <code>require()</code> call of 550–610 instructions, live or not, and <code>CallRequire</code> cuts that to 49. It doesn't yet reach namespace imports, which is the largest remaining gap.</p>
+      <p>This revision covers Bluesky and RNTester in VM harnesses, at <a href="https://github.com/react/metro/pull/2499">react/metro#2499</a>. Device cold starts, browser startup, retained memory and a third app, T3 Code, follow in later revisions.</p>
     </div>
   </section>
 
   <section>
     <h2>Tradeoffs</h2>
     <div class="tradeoffs">
-      <div class="tradeoff"><span class="sev med">+1.0 to +1.6%</span><div><span class="t">In an app with few barrels, live bytecode is larger</span><span class="b">RNTester's bytecode grows 1.0–1.6% (gzipped, 1.6–1.9%). Snapshot imports copy a named import into a local once, so a JSX call is <code>_jsx(…)</code>. Live imports read it from the module at every use, <code>(0, _reactJsxRuntime.jsx)(…)</code>: 4,566 more such reads in RNTester. Bluesky gets 15,031 more, but its re-export and <code>__esModule</code> savings outweigh them. Each read also costs one property load at run time.</span></div></div>
-      <div class="tradeoff"><span class="sev med">+0.6%</span><div><span class="t">With <code>CallRequire</code> on both sides, Bluesky's live startup is slightly more work</span><span class="b">Live on costs 0.6% more startup instructions than live off in Bluesky when both use <code>CallRequire</code> (95% CI +0.47 to +0.75%), while RNTester's is 1.4% less. Bluesky runs 22% fewer modules, so the extra work is per module or per read. It isn't attributed yet. A Hermes profile of both builds is the next step.</span></div></div>
+      <div class="tradeoff"><span class="sev med">+0.6%</span><div><span class="t">With <code>CallRequire</code> on both sides, Bluesky's live startup is slightly more work</span><span class="b">Live on costs 0.6% more startup instructions than live off in Bluesky when both use <code>CallRequire</code> (95% CI +0.48 to +0.67%), while RNTester's is 1.6% less. Bluesky runs 22% fewer modules, so the extra work is per module or per read. It isn't attributed yet. A Hermes profile of both builds is the next step.</span></div></div>
       <div class="tradeoff"><span class="sev med">540 vs 49 per read</span><div><span class="t">Namespace imports don't get <code>CallRequire</code></span><span class="b">Live mode rewrites a default import of a known ES module to <code>require(N).default</code>, which <code>CallRequire</code> caches: 509 → 49 instructions per read. <code>import * as</code> still goes through <code>_$$_IMPORT_ALL</code> at 540. Bluesky has 6,374 namespace import use sites under inline requires. For a known ES module the helper returns the exports object unchanged, so the same rewrite applies.</span></div></div>
+      <div class="tradeoff"><span class="sev low">+0.4%</span><div><span class="t">Without <code>CallRequire</code>, RNTester's live bytecode is slightly larger</span><span class="b">RNTester's live bytecode is 0.41% larger than snapshot without <code>CallRequire</code> and 0.15% smaller with it, though 0.6–0.8% larger gzipped in both. The live module system adds 3.4 KB. Inline requires skip <code>react-native</code>, and live mode reads its named imports from its exports at each use where snapshot copies them once: 3,225 reads against 726 copies, about 7.4 KB (estimated by rewriting the reads as copies). Bluesky's re-export and <code>__esModule</code> savings outweigh both.</span></div></div>
       <div class="tradeoff"><span class="sev low">+437 per read</span><div><span class="t">An export that its module reassigns is read through a getter</span><span class="b">Hermes's interpreter pays about 440 instructions per read of such an export, against 25 for any other import. With V8's optimising JIT the getter costs 48, and JavaScriptCore's removes it. Bluesky has 53 of them in 6,285 modules, RNTester none, and the cost only matters in hot paths.</span></div></div>
-      <div class="tradeoff"><span class="sev low">+25 per read</span><div><span class="t">A named import that isn't inlined costs one property load per read</span><span class="b">Without inline requires, or for modules that inline requires skip, snapshot imports read a local binding and live ones read a property of the imported module's exports: 25 instructions in Hermes, about 60 in V8 without its JIT and none with it.</span></div></div>
-      <div class="tradeoff"><span class="sev low">+0.6% minified</span><div><span class="t">Minified web output is slightly larger than snapshot</span><span class="b">23.42 MB against 23.27 MB for Metro's snapshot transform, but 0.46% smaller gzipped and 0.99% smaller with Brotli. Against Expo's web transform it is 6.2% smaller minified.</span></div></div>
+      <div class="tradeoff"><span class="sev low">+25 per read</span><div><span class="t">A named import that isn't inlined costs one property load per read</span><span class="b">Without inline requires, or for modules that inline requires skip, snapshot imports read a local binding and live ones read a property of the imported module's exports: 25 instructions in Hermes, about 60 in V8 without its JIT and none with it. Where that property is a getter, as all of <code>react-native</code>'s exports are, the read is a getter call instead, which isn't measured here.</span></div></div>
+      <div class="tradeoff"><span class="sev low">+0.1% minified</span><div><span class="t">Minified web output is slightly larger than snapshot</span><span class="b">23.30 MB against 23.27 MB for Metro's snapshot transform, but 0.51% smaller gzipped and 0.92% smaller with Brotli. Against Expo's web transform it is 6.7% smaller minified.</span></div></div>
     </div>
   </section>
 
   <section>
     <h2>The stacks compared</h2>
-    <p class="prose">The live mode measured here follows the design in <a href="https://robhogan.github.io/reports/metro-esm-live-bindings/">an earlier report</a>, implemented in Metro as <a href="https://github.com/react/metro/pull/2474">react/metro#2474</a> to <a href="https://github.com/react/metro/pull/2481">#2481</a> behind <code>customTransformOptions.unstable_liveBindings</code>. Each comparison holds the inline requires setting of the stack it stands in for, and varies only the module transform, live bindings and <code>CallRequire</code>. Every build uses the app's own Babel config and Metro's serializer and runtime from the stack tip. For Bluesky that is babel-preset-expo, through Expo's Babel transformer, with its Hermes V1 preset that keeps classes.</p>
+    <p class="prose">The live mode measured here follows the design in <a href="https://robhogan.github.io/reports/metro-esm-live-bindings/">an earlier report</a>, implemented in Metro as <a href="https://github.com/react/metro/pull/2474">react/metro#2474</a> to <a href="https://github.com/react/metro/pull/2499">#2499</a> behind <code>customTransformOptions.unstable_liveBindings</code>. Each comparison holds the inline requires setting of the stack it stands in for, and varies only the module transform, live bindings and <code>CallRequire</code>. Every build uses the app's own Babel config and Metro's serializer and runtime from the stack tip. For Bluesky that is babel-preset-expo, through Expo's Babel transformer, with its Hermes V1 preset that keeps classes.</p>
     <div class="scroll"><table>
       <thead><tr><th class="sans">Stack</th><th class="l">Module transform</th><th class="l">Inline requires</th><th class="l">Compared against</th></tr></thead>
       <tbody>
@@ -68,35 +68,35 @@ td.na { color: var(--fg-3); }
 
   <section>
     <h2>Startup in Hermes</h2>
-    <p class="prose">With inline requires, live bindings are level with Meta's snapshot transform, within −1.4 to +0.6% in both apps, and 32–41% less work than React Native's Babel transform. Without them, they are 8% less work than Expo's live transform in Bluesky, and Metro's snapshot transform doesn't start the app at all. Inline requires themselves dwarf every other setting: the same live build of Bluesky does 3.8× the startup work without them.</p>
+    <p class="prose">With inline requires, live bindings are level with Meta's snapshot transform, within −1.6 to +0.6% in both apps, and 32–41% less work than React Native's Babel transform. Without them, they are 7.6–8.2% less work than Expo's live transform in Bluesky, and Metro's snapshot transform doesn't start the app at all. Inline requires themselves dwarf every other setting: the same live build of Bluesky does 3.8× the startup work without them.</p>
     <div class="scroll"><table>
       <thead><tr><th class="sans">Build</th><th>Instructions</th><th>Δ (95% CI)</th><th>Modules run</th><th>Peak footprint</th></tr></thead>
       <tbody>
         <tr class="group"><td colspan="5">Bluesky, Meta's stack: inline requires</td></tr>
-        <tr><td class="sans">Metro snapshot</td><td>437.7 M</td><td></td><td>2,796</td><td>25.5 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>435.8 M</td><td class="">−0.44%<br><span class="mono" style="color:var(--fg-3)">−0.56 … +0.05</span></td><td>2,181</td><td class="pos">24.6 MB</td></tr>
+        <tr><td class="sans">Metro snapshot</td><td>438.0 M</td><td></td><td>2,796</td><td>25.5 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>436.4 M</td><td class="pos">−0.35%<br><span class="mono" style="color:var(--fg-3)">−0.60 … −0.29</span></td><td>2,181</td><td class="pos">24.5 MB</td></tr>
         <tr class="group"><td colspan="5">Bluesky, Meta's stack with <code>CallRequire</code></td></tr>
-        <tr><td class="sans">Metro snapshot</td><td>407.3 M</td><td></td><td>2,796</td><td>25.1 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>409.8 M</td><td class="neg">+0.62%<br><span class="mono" style="color:var(--fg-3)">+0.47 … +0.75</span></td><td>2,181</td><td class="pos">24.2 MB</td></tr>
+        <tr><td class="sans">Metro snapshot</td><td>407.7 M</td><td></td><td>2,796</td><td>25.1 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>410.3 M</td><td class="neg">+0.62%<br><span class="mono" style="color:var(--fg-3)">+0.48 … +0.67</span></td><td>2,181</td><td class="pos">24.1 MB</td></tr>
         <tr class="group"><td colspan="5">Bluesky, React Native's stack: inline requires</td></tr>
-        <tr><td class="sans">Babel CommonJS</td><td>637.3 M</td><td></td><td>2,474</td><td>29.9 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>435.8 M</td><td class="pos">−31.61%<br><span class="mono" style="color:var(--fg-3)">−31.75 … −31.52</span></td><td>2,181</td><td class="pos">24.6 MB</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>409.8 M</td><td class="pos">−35.70%<br><span class="mono" style="color:var(--fg-3)">−35.85 … −35.65</span></td><td>2,181</td><td class="pos">24.2 MB</td></tr>
+        <tr><td class="sans">Babel CommonJS</td><td>638.2 M</td><td></td><td>2,474</td><td>29.9 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>436.4 M</td><td class="pos">−31.61%<br><span class="mono" style="color:var(--fg-3)">−31.80 … −31.58</span></td><td>2,181</td><td class="pos">24.5 MB</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>410.3 M</td><td class="pos">−35.72%<br><span class="mono" style="color:var(--fg-3)">−35.94 … −35.68</span></td><td>2,181</td><td class="pos">24.1 MB</td></tr>
         <tr class="group"><td colspan="5">Bluesky, Expo's stack: no inline requires</td></tr>
-        <tr><td class="sans">Expo live</td><td>1,818.5 M</td><td></td><td>5,843</td><td>98.8 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>1,671.2 M</td><td class="pos">−8.10%<br><span class="mono" style="color:var(--fg-3)">−9.12 … −7.33</span></td><td>5,843</td><td class="pos">94.7 MB</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>1,660.5 M</td><td class="pos">−8.69%<br><span class="mono" style="color:var(--fg-3)">−9.84 … −8.06</span></td><td>5,843</td><td class="pos">94.3 MB</td></tr>
+        <tr><td class="sans">Expo live</td><td>1,803.6 M</td><td></td><td>5,843</td><td>98.4 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>1,666.4 M</td><td class="pos">−7.61%<br><span class="mono" style="color:var(--fg-3)">−9.21 … −7.20</span></td><td>5,843</td><td class="pos">94.1 MB</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>1,656.5 M</td><td class="pos">−8.15%<br><span class="mono" style="color:var(--fg-3)">−9.52 … −7.18</span></td><td>5,843</td><td class="pos">93.9 MB</td></tr>
         <tr><td class="sans">Metro snapshot</td><td class="na">Throws</td><td></td><td class="na">5,863</td><td></td></tr>
         <tr class="group"><td colspan="5">RNTester, Meta's stack: inline requires</td></tr>
-        <tr><td class="sans">Metro snapshot</td><td>68.3 M</td><td></td><td>428</td><td>6.44 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>67.7 M</td><td class="pos">−0.93%<br><span class="mono" style="color:var(--fg-3)">−1.41 … −0.33</span></td><td>400</td><td>6.43 MB</td></tr>
+        <tr><td class="sans">Metro snapshot</td><td>68.3 M</td><td></td><td>428</td><td>6.42 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>67.7 M</td><td class="pos">−0.88%<br><span class="mono" style="color:var(--fg-3)">−1.09 … −0.63</span></td><td>400</td><td>6.43 MB</td></tr>
         <tr class="group"><td colspan="5">RNTester, Meta's stack with <code>CallRequire</code></td></tr>
-        <tr><td class="sans">Metro snapshot</td><td>66.7 M</td><td></td><td>428</td><td>6.43 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>65.7 M</td><td class="pos">−1.44%<br><span class="mono" style="color:var(--fg-3)">−1.81 … −0.70</span></td><td>400</td><td>6.39 MB</td></tr>
+        <tr><td class="sans">Metro snapshot</td><td>67.0 M</td><td></td><td>428</td><td>6.41 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>66.0 M</td><td class="pos">−1.55%<br><span class="mono" style="color:var(--fg-3)">−1.82 … −1.26</span></td><td>400</td><td>6.37 MB</td></tr>
         <tr class="group"><td colspan="5">RNTester, React Native's stack: inline requires</td></tr>
-        <tr><td class="sans">Babel CommonJS</td><td>111.7 M</td><td></td><td>503</td><td>8.35 MB</td></tr>
-        <tr><td class="sans">Metro live</td><td>67.7 M</td><td class="pos">−39.42%<br><span class="mono" style="color:var(--fg-3)">−39.69 … −39.03</span></td><td>400</td><td class="pos">6.43 MB</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>65.7 M</td><td class="pos">−41.19%<br><span class="mono" style="color:var(--fg-3)">−41.37 … −40.82</span></td><td>400</td><td class="pos">6.39 MB</td></tr>
+        <tr><td class="sans">Babel CommonJS</td><td>111.8 M</td><td></td><td>503</td><td>8.35 MB</td></tr>
+        <tr><td class="sans">Metro live</td><td>67.7 M</td><td class="pos">−39.44%<br><span class="mono" style="color:var(--fg-3)">−39.53 … −39.29</span></td><td>400</td><td class="pos">6.43 MB</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>66.0 M</td><td class="pos">−40.99%<br><span class="mono" style="color:var(--fg-3)">−41.09 … −40.91</span></td><td>400</td><td class="pos">6.37 MB</td></tr>
       </tbody>
     </table></div>
     <p class="note prose">Instructions retired from running the bundle and rendering the app's first screen in the Hermes CLI (144 host views in Bluesky, 103 in RNTester), minus a run that only loads the bytecode. Mean over four GC offsets of the median over 15 interleaved rounds (a sixteenth, first round is dropped), with a bootstrap 95% CI on the difference from the group's first row. Peak footprint is the process's peak minus that of the load-only run, averaged over the same 60 runs. <code>CallRequire</code> doesn't change which modules run in any pair.</p>
@@ -109,46 +109,46 @@ td.na { color: var(--fg-3); }
 
   <section>
     <h2>Bytecode size</h2>
-    <p class="prose">Against Metro's snapshot transform, live bytecode is 0.4% smaller in Bluesky and 1.0–1.6% larger in RNTester. Against Expo's and React Native's transforms it is smaller in every pair, by 2.1–8.7%. Compressed sizes move in the same direction, by less.</p>
+    <p class="prose">Against Metro's snapshot transform, live bytecode is 0.6% smaller in Bluesky, and in RNTester 0.4% larger without <code>CallRequire</code> and 0.15% smaller with it. Against Expo's and React Native's transforms it is smaller in every pair, by 2.3–9.7%. Compressed sizes move by less, and against snapshot they can move the other way: gzipped, RNTester's live bytecode is 0.6–0.8% larger in both configurations.</p>
     <div class="scroll"><table>
       <thead><tr><th class="sans">Build</th><th>HBC</th><th>HBC Δ</th><th>Gzipped Δ</th><th>Brotli Δ</th></tr></thead>
       <tbody>
         <tr class="group"><td colspan="5">Bluesky, Meta's stack: inline requires</td></tr>
         <tr><td class="sans">Metro snapshot</td><td>32.64 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>32.49 MB</td><td class="pos">−139 KiB (−0.44%)</td><td>−0.04%</td><td>+0.11%</td></tr>
+        <tr><td class="sans">Metro live</td><td>32.43 MB</td><td class="pos">−201 KiB (−0.63%)</td><td class="pos">−0.44%</td><td class="pos">−0.24%</td></tr>
         <tr class="group"><td colspan="5">Bluesky, Meta's stack with <code>CallRequire</code></td></tr>
         <tr><td class="sans">Metro snapshot</td><td>32.04 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>31.92 MB</td><td class="pos">−120 KiB (−0.38%)</td><td>+0.06%</td><td>+0.21%</td></tr>
+        <tr><td class="sans">Metro live</td><td>31.86 MB</td><td class="pos">−182 KiB (−0.58%)</td><td class="pos">−0.30%</td><td class="pos">−0.22%</td></tr>
         <tr class="group"><td colspan="5">Bluesky, React Native's stack: inline requires</td></tr>
         <tr><td class="sans">Babel CommonJS</td><td>33.18 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>32.49 MB</td><td class="pos">−671 KiB (−2.07%)</td><td class="pos">−1.15%</td><td class="pos">−1.43%</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>31.92 MB</td><td class="pos">−1,233 KiB (−3.80%)</td><td class="pos">−2.50%</td><td class="pos">−2.99%</td></tr>
+        <tr><td class="sans">Metro live</td><td>32.43 MB</td><td class="pos">−733 KiB (−2.26%)</td><td class="pos">−1.54%</td><td class="pos">−1.77%</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>31.86 MB</td><td class="pos">−1,295 KiB (−4.00%)</td><td class="pos">−2.85%</td><td class="pos">−3.41%</td></tr>
         <tr class="group"><td colspan="5">Bluesky, Expo's stack: no inline requires</td></tr>
         <tr><td class="sans">Expo live</td><td>33.87 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>32.41 MB</td><td class="pos">−1,421 KiB (−4.30%)</td><td class="pos">−1.72%</td><td class="pos">−1.95%</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>32.09 MB</td><td class="pos">−1,740 KiB (−5.26%)</td><td class="pos">−2.03%</td><td class="pos">−2.27%</td></tr>
+        <tr><td class="sans">Metro live</td><td>32.35 MB</td><td class="pos">−1,484 KiB (−4.49%)</td><td class="pos">−2.00%</td><td class="pos">−2.36%</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>32.02 MB</td><td class="pos">−1,802 KiB (−5.45%)</td><td class="pos">−2.29%</td><td class="pos">−2.67%</td></tr>
         <tr class="group"><td colspan="5">Bluesky, Metro live against Metro snapshot, no inline requires</td></tr>
-        <tr><td class="sans">Without <code>CallRequire</code></td><td>32.41 MB</td><td>−25 KiB (−0.08%)</td><td class="neg">+0.35%</td><td class="neg">+0.16%</td></tr>
-        <tr><td class="sans">With <code>CallRequire</code></td><td>32.09 MB</td><td>−40 KiB (−0.13%)</td><td class="neg">+0.56%</td><td class="neg">+0.59%</td></tr>
+        <tr><td class="sans">Without <code>CallRequire</code></td><td>32.35 MB</td><td class="pos">−88 KiB (−0.28%)</td><td>+0.05%</td><td class="pos">−0.25%</td></tr>
+        <tr><td class="sans">With <code>CallRequire</code></td><td>32.02 MB</td><td class="pos">−102 KiB (−0.32%)</td><td class="neg">+0.30%</td><td class="neg">+0.18%</td></tr>
         <tr class="group"><td colspan="5">RNTester, Meta's stack: inline requires</td></tr>
         <tr><td class="sans">Metro snapshot</td><td>1.61 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>1.64 MB</td><td class="neg">+24.6 KiB (+1.56%)</td><td class="neg">+1.87%</td><td class="neg">+1.42%</td></tr>
+        <tr><td class="sans">Metro live</td><td>1.62 MB</td><td class="neg">+6.5 KiB (+0.41%)</td><td class="neg">+0.84%</td><td class="neg">+0.72%</td></tr>
         <tr class="group"><td colspan="5">RNTester, Meta's stack with <code>CallRequire</code></td></tr>
         <tr><td class="sans">Metro snapshot</td><td>1.59 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>1.60 MB</td><td class="neg">+15.7 KiB (+1.01%)</td><td class="neg">+1.60%</td><td class="neg">+1.53%</td></tr>
+        <tr><td class="sans">Metro live</td><td>1.59 MB</td><td class="pos">−2.3 KiB (−0.15%)</td><td class="neg">+0.63%</td><td class="neg">+0.60%</td></tr>
         <tr class="group"><td colspan="5">RNTester, React Native's stack: inline requires</td></tr>
         <tr><td class="sans">Babel CommonJS</td><td>1.76 MB</td><td></td><td></td><td></td></tr>
-        <tr><td class="sans">Metro live</td><td>1.64 MB</td><td class="pos">−113.9 KiB (−6.64%)</td><td class="pos">−1.95%</td><td class="pos">−1.94%</td></tr>
-        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>1.60 MB</td><td class="pos">−148.3 KiB (−8.65%)</td><td class="pos">−3.74%</td><td class="pos">−3.56%</td></tr>
+        <tr><td class="sans">Metro live</td><td>1.62 MB</td><td class="pos">−131.9 KiB (−7.69%)</td><td class="pos">−2.94%</td><td class="pos">−2.62%</td></tr>
+        <tr><td class="sans">Metro live with <code>CallRequire</code></td><td>1.59 MB</td><td class="pos">−166.4 KiB (−9.70%)</td><td class="pos">−4.66%</td><td class="pos">−4.44%</td></tr>
       </tbody>
     </table></div>
-    <p class="note prose">Hermes bytecode from <code>hermesc -O -emit-binary -output-source-map</code>, which moves debug info out of the bytecode as Android release builds do, from the unminified bundle. Gzip at level 9, Brotli at quality 11. MB is 10<sup>6</sup> bytes. In the Bluesky group without inline requires, the Δ is the live build's size against the snapshot build. With debug info kept in the bytecode, as iOS release builds do, Bluesky's live build is 0.48% smaller than snapshot with inline requires.</p>
-    <p class="prose"><strong>What decides the direction.</strong> Live mode removes the <code>__esModule</code> definition from every ES module and replaces eager re-export copies with one helper call per statement, and it makes each read of a named import that inline requires don't inline a member read. RNTester has few re-exports to save on, and its JSX calls read the JSX runtime's exports 5,012 times, against 446 in snapshot. Bluesky has 2,563 re-export statements, and saves more than its 15,031 extra JSX reads cost.</p>
+    <p class="note prose">Hermes bytecode from <code>hermesc -O -emit-binary -output-source-map</code>, which moves debug info out of the bytecode as Android release builds do, from the unminified bundle. Gzip at level 9, Brotli at quality 11. MB is 10<sup>6</sup> bytes. In the Bluesky group without inline requires, the Δ is the live build's size against the snapshot build. With debug info kept in the bytecode, as iOS release builds do, Bluesky's live build is 0.78% smaller than snapshot with inline requires.</p>
+    <p class="prose"><strong>What decides the direction.</strong> Live mode removes the <code>__esModule</code> definition from every ES module and replaces eager re-export copies with one helper call per statement, and it makes each read of a named import that inline requires don't inline a member read. RNTester has few re-exports to save on, and reads <code>react-native</code>'s exports 3,225 times, against 726 copies in snapshot. Bluesky has 2,563 re-export statements, which save more than its extra reads cost. React's JSX runtime is the exception: live mode copies its exports when a module loads, as Node copies the named exports of a CommonJS module, so a JSX call is <code>_jsx(…)</code> in both modes. That saves 1.1% in RNTester and 0.2% in Bluesky. Reading them at each use instead, <code>(0, _reactJsxRuntime.jsx)(…)</code>, makes RNTester's live bytecode 1.0–1.6% larger than snapshot.</p>
   </section>
 
   <section>
     <h2>Cost per read</h2>
-    <p class="prose">In Hermes, a live import read costs at most one property load (25 instructions) more than a snapshot one, except for an export its module reassigns, which costs a getter call. Every other difference in the table comes from inline requires, <code>CallRequire</code> or the comparison's own transform. Expo's transform reads most ES module exports through getters (about 460), and Babel's reads re-exports through a getter that calls <code>require()</code> again (1,700–1,950).</p>
+    <p class="prose">In Hermes, a live import read costs at most one property load (25 instructions) more than a snapshot one, except for an export its module reassigns, which costs a getter call. A read of <code>react-native</code>, whose exports are getters, also calls one, where snapshot mode copies the value once. Every other difference in the table comes from inline requires, <code>CallRequire</code> or the comparison's own transform. Expo's transform reads most ES module exports through getters (about 460), and Babel's reads re-exports through a getter that calls <code>require()</code> again (1,700–1,950).</p>
     <div class="scroll"><table>
       <thead>
         <tr><th class="sans"></th><th colspan="5" class="l">Inline requires</th><th colspan="3" class="l">No inline requires</th></tr>
@@ -185,13 +185,13 @@ td.na { color: var(--fg-3); }
 
   <section>
     <h2>Web</h2>
-    <p class="prose">On web, live bindings make minified JavaScript 6.2% smaller than Expo's transform and 0.6% larger than Metro's snapshot transform, but the smallest of the three once compressed. With V8's JIT, live imports cost nothing per read, against 47–167 instructions for Expo's getters.</p>
+    <p class="prose">On web, live bindings make minified JavaScript 6.7% smaller than Expo's transform and 0.1% larger than Metro's snapshot transform, but the smallest of the three once compressed. With V8's JIT, live imports cost nothing per read, against 47–167 instructions for Expo's getters.</p>
     <div class="scroll"><table>
       <thead><tr><th class="sans">Build</th><th>Minified</th><th>Gzipped</th><th>Brotli</th><th>Minified Δ</th><th>Gzipped Δ</th><th>Brotli Δ</th></tr></thead>
       <tbody>
         <tr><td class="sans">Expo live</td><td>24.96 MB</td><td>6.81 MB</td><td>3.93 MB</td><td></td><td></td><td></td></tr>
         <tr><td class="sans">Metro snapshot</td><td>23.27 MB</td><td>6.78 MB</td><td>3.96 MB</td><td class="pos">−6.77%</td><td class="pos">−0.48%</td><td class="neg">+0.81%</td></tr>
-        <tr><td class="sans">Metro live</td><td>23.42 MB</td><td>6.75 MB</td><td>3.92 MB</td><td class="pos">−6.19%</td><td class="pos">−0.94%</td><td class="pos">−0.18%</td></tr>
+        <tr><td class="sans">Metro live</td><td>23.30 MB</td><td>6.75 MB</td><td>3.93 MB</td><td class="pos">−6.66%</td><td class="pos">−0.98%</td><td class="pos">−0.12%</td></tr>
       </tbody>
     </table></div>
     <p class="note prose">Bluesky's web entry for platform <code>web</code>, built with Expo CLI's web resolution (<code>react-native-web</code> aliases, browser-first main fields, Node built-ins as empty modules) and the <code>default</code> transform profile, no inline requires, each module minified with <code>metro-minify-terser</code> and the config Expo's web export uses. Δ is against Expo live. All three use Metro's serializer and runtime. Expo's own web export also brings its own serializer and runtime, and Bluesky's own web build turns on Expo's tree shaking: neither is measured here.</p>
@@ -212,13 +212,13 @@ td.na { color: var(--fg-3); }
 
   <section>
     <h2>How the shape of the app moves the result</h2>
-    <p class="prose">Bluesky is mostly ES modules, with many barrels and namespace imports. RNTester has a smaller share of ES modules, few barrels and many JSX calls. The two disagree on bytecode size and agree on startup, and these are the properties that decide how far each result carries to another app.</p>
+    <p class="prose">Bluesky is mostly ES modules, with many barrels and namespace imports. RNTester has a smaller share of ES modules, few barrels and many reads of <code>react-native</code>. The two disagree on bytecode size and agree on startup, and these are the properties that decide how far each result carries to another app.</p>
     <div class="scroll"><table>
       <thead><tr><th class="sans">Property</th><th>Bluesky</th><th>RNTester</th><th class="l">What it moves</th></tr></thead>
       <tbody>
         <tr><td class="sans">ES modules</td><td>5,607 of 6,285 (89%)</td><td>573 of 757 (76%)</td><td class="l">Live bindings change only ES module imports and exports. In an app that is mostly CommonJS, every live comparison moves toward zero.</td></tr>
         <tr><td class="sans">Re-export statements: named, and <code>export *</code></td><td>1,565, 998</td><td>19, 38</td><td class="l">With inline requires, lazy re-exports are why fewer modules run (22% fewer in Bluesky, 7% in RNTester), and each statement is smaller than the snapshot copies it replaces. An app without barrels gains less on both counts.</td></tr>
-        <tr><td class="sans">JSX runtime reads in live builds (in snapshot builds)</td><td>16,356 (1,325)</td><td>5,012 (446)</td><td class="l">A named import that inline requires don't inline is a member read in live mode, at each use. This is what makes RNTester's live bytecode larger, and it costs a property load per JSX element at run time.</td></tr>
+        <tr><td class="sans">Reads of <code>react-native</code> exports in live builds (copies in snapshot builds)</td><td>3,644 (753)</td><td>3,225 (726)</td><td class="l">Inline requires skip <code>react-native</code>, so live mode reads its named imports at each use, and each read calls one of its index's getters. This is most of what keeps RNTester's live bytecode larger without <code>CallRequire</code>. The getters load each module on its first read, so copying the values at module load, as snapshot does, runs those modules earlier.</td></tr>
         <tr><td class="sans">Default import use sites, and the share of ES modules</td><td>2,805, 88%</td><td>2,307, 92%</td><td class="l">Those of known ES modules get <code>CallRequire</code> in live mode, which snapshot can't do. An app whose default imports are mostly of CommonJS modules gains less.</td></tr>
         <tr><td class="sans">Namespace import use sites</td><td>6,374</td><td>370</td><td class="l">Get no <code>CallRequire</code> in either mode today. An app heavy in <code>import * as</code> pays 540 instructions per read with inline requires.</td></tr>
         <tr><td class="sans">Exports reassigned after initialisation</td><td>53</td><td>0</td><td class="l">Each is a getter in live mode. Only reads in hot loops make this visible.</td></tr>
@@ -233,8 +233,8 @@ td.na { color: var(--fg-3); }
     <ul class="tight prose">
       <li><strong>Rewrite namespace imports of known ES modules to <code>require(N)</code></strong>, as default imports already are, so <code>CallRequire</code> caches them. That is 6,374 use sites in Bluesky at 540 instructions per read, against 49 for a named import (estimated from the default import rewrite, not measured).</li>
       <li><strong>Profile Bluesky's +0.6% with <code>CallRequire</code></strong> before an experiment at Meta, since that is the configuration it will compare.</li>
-      <li><strong>Look for a cheaper form of named imports that inline requires skip</strong>, such as the JSX runtime's. They are where RNTester's bytecode grows, by 4,566 member reads, and each is a property load per call.</li>
-      <li><strong>Treat inline requires as the larger decision for Expo.</strong> Without them, Bluesky does 3.8× the startup work in this harness. Metro's live transform is a candidate to replace Expo's either way: 8% less startup work and 4.3% smaller bytecode in Bluesky.</li>
+      <li><strong>Measure what reads of <code>react-native</code>'s exports cost in live mode.</strong> Each calls one of its index's getters, which the per-read benchmark doesn't cover. They are most of RNTester's remaining bytecode growth (about 7.4 KB, estimated), and copying them, as live mode does for the JSX runtime, changes which modules run at startup.</li>
+      <li><strong>Treat inline requires as the larger decision for Expo.</strong> Without them, Bluesky does 3.8× the startup work in this harness. Metro's live transform is a candidate to replace Expo's either way: 7.6% less startup work and 4.5% smaller bytecode in Bluesky.</li>
     </ul>
   </section>
 
@@ -243,7 +243,7 @@ td.na { color: var(--fg-3); }
     <div class="prose stack">
       <ul class="tight">
         <li><strong>Apps.</strong> Bluesky <a href="https://github.com/bluesky-social/social-app">social-app</a> 1.137.0 (<span class="mono">77d400a</span>), Expo SDK 58, React Native 0.88.0, with two patches applied to every build. The splash screen starts ready, because the harness sends no native image or layout events. A Babel plugin rewrites string export and import names that are valid identifiers (<code>export {x as 'delete'}</code>) to identifiers, because Metro's import/export plugin rejects string names and Expo's accepts them. RNTester from React Native's <code>0.88-stable</code> branch (<span class="mono">129c86b</span>, 0.88.2), unpatched, built from its own Babel config through React Native's Babel transformer. For the Metro builds, that config sets <code>disableImportExportTransform: true</code>, because React Native's transformer only turns the preset's CommonJS transform off for experimental import support when a project has no Babel config of its own.</li>
-        <li><strong>Builds.</strong> Metro's <code>runBuild</code> at <span class="mono">7b7fa7d</span>, production, platform <code>ios</code>, transform profile <code>hermes-stable</code>, unminified. Every Bluesky build uses Expo's Babel transformer with <code>engine: 'hermes'</code>, so babel-preset-expo applies its Hermes V1 preset, which keeps classes and <code>typeof</code>. The Expo build also uses Expo's transform worker, whose ES module transform is live by default. The React Native build sets babel-preset-expo's <code>disableImportExportTransform: false</code>, which applies <code>@babel/plugin-transform-modules-commonjs</code> as <code>@react-native/babel-preset</code> does, except for that preset's <code>lazy</code> list. Live bindings are <code>customTransformOptions.unstable_liveBindings</code>.</li>
+        <li><strong>Builds.</strong> Metro's <code>runBuild</code> at <span class="mono">3a168a3</span>, production, platform <code>ios</code>, transform profile <code>hermes-stable</code>, unminified. Every Bluesky build uses Expo's Babel transformer with <code>engine: 'hermes'</code>, so babel-preset-expo applies its Hermes V1 preset, which keeps classes and <code>typeof</code>. The Expo build also uses Expo's transform worker, whose ES module transform is live by default. The React Native build sets babel-preset-expo's <code>disableImportExportTransform: false</code>, which applies <code>@babel/plugin-transform-modules-commonjs</code> as <code>@react-native/babel-preset</code> does, except for that preset's <code>lazy</code> list. Live bindings are <code>customTransformOptions.unstable_liveBindings</code>.</li>
         <li><strong><code>CallRequire</code>.</strong> <code>transformer.unstable_dependencyMapReservedName</code>, <code>serializer.unstable_inlineDependencyMap</code> and <code>customTransformOptions.unstable_staticHermesOptimizedRequire</code>, so the serializer emits literal module IDs inside <code>$SHBuiltin.moduleFactory</code>, which Hermes compiles to <code>CallRequire</code> at <code>-O</code>.</li>
         <li><strong>Startup harness.</strong> The Hermes CLI runs the bytecode after a prelude that mocks React Native's native side, then runs the app and up to 20 rounds of timers and scheduler tasks. Every build renders the same first screen with no errors (144 host views in Bluesky, 103 in RNTester), except Metro snapshot without inline requires. Instructions and peak footprint come from <code>/usr/bin/time -l</code>. Each run either allocates 0–3 MB of garbage first, so that young-generation collections fall at different points, or stops after loading the bytecode. All variants are interleaved in a random order in every round.</li>
         <li><strong>Per-read benchmark.</strong> A synthetic entry with one module per case, each looping over one kind of read, and target modules for ES module, CommonJS, re-export, <code>export *</code> and reassigned exports. It is built with Bluesky's config for every stack, with Metro's polyfills and pre-main modules removed. Each case is checked to return the expected sum.</li>
@@ -345,6 +345,7 @@ export function run(n) {
     <div class="scroll"><table class="revisions">
       <thead><tr><th>Revision</th><th>Date</th><th class="l">Change</th></tr></thead>
       <tbody>
+        <tr><td><a href="v/2/">2</a></td><td>2026-12-21</td><td class="l">Re-measured at react/metro#2499, which copies React's JSX runtime exports once per module in live mode: live bytecode is 1.1% smaller in RNTester and 0.2% smaller in Bluesky, and startup is unchanged within noise.</td></tr>
         <tr><td><a href="v/1/">1</a></td><td>2026-12-21</td><td class="l">First published.</td></tr>
       </tbody>
     </table></div>
