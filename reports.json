@@ -108,7 +108,7 @@
   {
     "slug": "metro-live-bindings-stacks",
     "title": "Metro's live bindings against today's module stacks",
-    "description": "What Metro's experimental live ES module bindings cost and save against Meta's, Expo's and React Native's module setups, measured on Bluesky and RNTester in Hermes V1, V8 and JavaScriptCore.",
+    "description": "What Metro's experimental live ES module bindings cost and save against Meta's, Expo's and React Native's module setups, measured on Bluesky, RNTester and T3 Code in Hermes V1, and per read in V8 and JavaScriptCore.",
     "date": "2026-12-21",
     "revisions": [
       {
@@ -120,6 +120,11 @@
         "n": 2,
         "date": "2026-12-21",
         "note": "Re-measured at react/metro#2499, which copies React's JSX runtime exports once per module in live mode: live bytecode is 1.1% smaller in RNTester and 0.2% smaller in Bluesky, and startup is unchanged within noise."
+      },
+      {
+        "n": 3,
+        "date": "2026-12-21",
+        "note": "Adds T3 Code, where namespace imports make live bindings 2.2% more startup work than React Native's Babel transform without CallRequire, attributes Bluesky's CallRequire result to re-export linking, and corrects the description of React Native's stack."
       }
     ]
   },
