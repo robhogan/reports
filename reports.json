@@ -145,6 +145,11 @@
         "n": 7,
         "date": "2026-12-22",
         "note": "Corrects why fewer modules run in RNTester: all 28 come from snapshot mode copying react-native's named imports when their importer loads, not from lazy re-exports, which account for 609 of Bluesky's 615 and 462 of T3 Code's 476."
+      },
+      {
+        "n": 8,
+        "date": "2026-12-22",
+        "note": "The results now assume that React Native's index is written with export defer, that dependency IDs are inlined in every build, and that the iPhone creates its first font off the JS thread, with a section for each that gives the figures without it. Everything is remeasured at the top of the stack, with 60 launches per build on the iPhone and 80 on the Galaxy A16. The A16's landing frame, called level before, is 16 ms later in the median launch, traced to Android's own garbage collection."
       }
     ]
   },
