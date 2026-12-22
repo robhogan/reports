@@ -130,6 +130,11 @@
         "n": 4,
         "date": "2026-12-22",
         "note": "Re-measured at react/metro#2509, the tip of the stack. Adds V8 and JavaScriptCore startup, where live bindings are 9.2% and 5.7% less work than snapshot, cold starts on two phones, where the iPhone's 12.5 ms gap is CoreText's first font, and retained memory. With CallRequire, Bluesky moves from 0.6% more startup work than snapshot to 0.4% less, and T3 Code to 5.4% less."
+      },
+      {
+        "n": 5,
+        "date": "2026-12-22",
+        "note": "Adds react/metro#2510, which writes a reassigned export again wherever its module assigns it, so it is read like any other export: the per-read cost for reassigned exports is removed, and Bluesky's startup is 0.05% less work in Hermes. Adds T3 Code with memoised inline requires, where live without CallRequire is 2.6% less work than Babel's transform, and a Metro bug that kept memoised snapshot from comparing."
       }
     ]
   },
