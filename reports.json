@@ -125,6 +125,11 @@
         "n": 3,
         "date": "2026-12-21",
         "note": "Adds T3 Code, where namespace imports make live bindings 2.2% more startup work than React Native's Babel transform without CallRequire, attributes Bluesky's CallRequire result to re-export linking, and corrects the description of React Native's stack."
+      },
+      {
+        "n": 4,
+        "date": "2026-12-22",
+        "note": "Re-measured at react/metro#2509, the tip of the stack. Adds V8 and JavaScriptCore startup, where live bindings are 9.2% and 5.7% less work than snapshot, cold starts on two phones, where the iPhone's 12.5 ms gap is CoreText's first font, and retained memory. With CallRequire, Bluesky moves from 0.6% more startup work than snapshot to 0.4% less, and T3 Code to 5.4% less."
       }
     ]
   },
