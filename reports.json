@@ -150,6 +150,11 @@
         "n": 8,
         "date": "2026-12-22",
         "note": "The results now assume that React Native's index is written with export defer, that dependency IDs are inlined in every build, and that the iPhone creates its first font off the JS thread, with a section for each that gives the figures without it. Everything is remeasured at the top of the stack, with 60 launches per build on the iPhone and 80 on the Galaxy A16. The A16's landing frame, called level before, is 16 ms later in the median launch, traced to Android's own garbage collection."
+      },
+      {
+        "n": 9,
+        "date": "2026-12-22",
+        "note": "Adds renders after startup, measured on RNTester's example screens. Without CallRequire, live bindings are 0.7% more work than snapshot to re-render, about half of which react/metro#2513 removes, and with it 3.4% less."
       }
     ]
   },
