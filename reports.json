@@ -160,6 +160,11 @@
         "n": 10,
         "date": "2026-12-22",
         "note": "Adds a theme switch in Bluesky and T3 Code to the renders after startup. Live bindings are about level with snapshot without CallRequire, and 0.8% and 2.3% less work with it."
+      },
+      {
+        "n": 11,
+        "date": "2026-12-22",
+        "note": "Adds CPU time on both phones, where live bindings are less work even though the landing frame isn't sooner, and measurements with React Native's real renderer, in Fantom."
       }
     ]
   },
