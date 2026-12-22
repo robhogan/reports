@@ -155,6 +155,11 @@
         "n": 9,
         "date": "2026-12-22",
         "note": "Adds renders after startup, measured on RNTester's example screens. Without CallRequire, live bindings are 0.7% more work than snapshot to re-render, about half of which react/metro#2513 removes, and with it 3.4% less."
+      },
+      {
+        "n": 10,
+        "date": "2026-12-22",
+        "note": "Adds a theme switch in Bluesky and T3 Code to the renders after startup. Live bindings are about level with snapshot without CallRequire, and 0.8% and 2.3% less work with it."
       }
     ]
   },
