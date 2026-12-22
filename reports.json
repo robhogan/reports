@@ -140,6 +140,11 @@
         "n": 6,
         "date": "2026-12-22",
         "note": "Removes the comparison with memoised inline requires, which CallRequire largely supersedes."
+      },
+      {
+        "n": 7,
+        "date": "2026-12-22",
+        "note": "Corrects why fewer modules run in RNTester: all 28 come from snapshot mode copying react-native's named imports when their importer loads, not from lazy re-exports, which account for 609 of Bluesky's 615 and 462 of T3 Code's 476."
       }
     ]
   },
