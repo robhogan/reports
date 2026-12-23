@@ -175,6 +175,11 @@
         "n": 13,
         "date": "2026-12-23",
         "note": "Explains why phones don't follow the instruction count, with a fix for each of the three causes. The iPhone figures are now from 900 launches per build."
+      },
+      {
+        "n": 14,
+        "date": "2026-12-23",
+        "note": "Corrects one sentence: worklets shipped as bytecode text aren't free to load, and what they save is decoding each one until it's first used."
       }
     ]
   },
