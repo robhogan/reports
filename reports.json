@@ -180,6 +180,11 @@
         "n": 14,
         "date": "2026-12-23",
         "note": "Corrects one sentence: worklets shipped as bytecode text aren't free to load, and what they save is decoding each one until it's first used."
+      },
+      {
+        "n": 15,
+        "date": "2026-12-23",
+        "note": "Correct the phone results: live is level with snapshot on the Galaxy A16, not 16 ms later, its early root commit there is React Native's startup work moving, and the iPhone's first font cost is iOS registering the app's bundled fonts. Add A16 measurements of each fix and of React Native's merged view manager changes."
       }
     ]
   },
