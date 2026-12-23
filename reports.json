@@ -170,6 +170,11 @@
         "n": 12,
         "date": "2026-12-22",
         "note": "Corrects the CPU time on the Galaxy A16. The last revision counted the JS thread alone. With every thread counted, live bindings use more CPU time than snapshot before the landing frame, because work moves to the UI thread."
+      },
+      {
+        "n": 13,
+        "date": "2026-12-23",
+        "note": "Explains why phones don't follow the instruction count, with a fix for each of the three causes. The iPhone figures are now from 900 launches per build."
       }
     ]
   },
